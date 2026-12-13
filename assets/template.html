@@ -8,7 +8,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Functional Architecture Map</title>
-<style>
+<style id="expertStyle" media="not all">
   :root{
     --bg:#131517; --bg2:#0e1012; --panel:#1b1e21; --panel2:#202428;
     --ink:#e8e6e3; --muted:#9aa1a8; --faint:#6b7280;
@@ -68,7 +68,7 @@
   .node .meta{font-size:9.5px;color:var(--faint);font-family:var(--mono);margin-top:2px}
   .node:hover{border-color:var(--border2);background:var(--panel2);transform:translateY(-1px)}
   .node .chip{position:absolute;top:6px;right:7px;font-family:var(--mono);font-size:9px;font-weight:700;
-    line-height:1;padding:2px 4px;border-radius:4px;color:#0c0d0e;background:var(--h,#6b7280);opacity:0;transition:opacity .15s;}
+    line-height:1;padding:2px 4px;border-radius:4px;color:#fff;background:var(--h,#64748b);opacity:0;transition:opacity .15s;}
   .board.show-health .node::before{background:var(--h)!important;box-shadow:none}
   .board.show-health .node .chip{opacity:1}
   .board.show-health.has-sel .node:not(.lit) .chip{opacity:.25}
@@ -110,8 +110,8 @@
   .finding .sev{font-family:var(--mono);font-size:8.5px;font-weight:700;padding:1px 5px;border-radius:4px;letter-spacing:.4px}
   .finding .loc{font-family:var(--mono);font-size:10px;color:var(--muted);word-break:break-all}
   .finding .txt{font-size:11.5px;line-height:1.5;color:#cfd3d8}
-  .sev-HIGH{background:#3a1714;color:#f0857a} .finding.sev-HIGH{border-left-color:#e0524b}
-  .sev-MED{background:#3a2c12;color:#e7b35e} .finding.sev-MED{border-left-color:#d9a441}
+  .sev-HIGH{background:#3a1714;color:#f0857a} .finding.sev-HIGH{border-left-color:#a32e37}
+  .sev-MED{background:#3a2c12;color:#e7b35e} .finding.sev-MED{border-left-color:#7a5204}
   .sev-LOW{background:#23282d;color:#9aa1a8} .finding.sev-LOW{border-left-color:#525a62}
   .tagchips{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 13px}
   .tg{font-size:9.5px;font-family:var(--mono);border-radius:5px;padding:2px 7px;background:#23282d;color:#aeb4bb;border:1px solid var(--border)}
@@ -123,8 +123,8 @@
   .report h3{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--faint);margin:20px 0 8px}
   .report .theme{font-size:12px;line-height:1.6;color:#cfd3d8;margin:0 0 9px;padding-left:11px;border-left:2px solid var(--accent-dim)}
   .report .theme b{color:#fff;font-weight:600}
-  .grade-A{color:#76b39a;border-color:#3a5249} .grade-B{color:#b9c0c7;border-color:var(--border2)}
-  .grade-C{color:#d9a441;border-color:#5a4720} .grade-D{color:#e08a4a;border-color:#5a3a20} .grade-F{color:#e0524b;border-color:#5a2420}
+  .grade-A{color:#176748;border-color:#3a5249} .grade-B{color:#455c74;border-color:var(--border2)}
+  .grade-C{color:#7a5204;border-color:#5a4720} .grade-D{color:#a5411e;border-color:#5a3a20} .grade-F{color:#a32e37;border-color:#5a2420}
   .scrollnote{position:absolute;right:14px;bottom:12px;z-index:5;font-size:10.5px;color:var(--faint);font-family:var(--mono);pointer-events:none;background:#0e1012aa;padding:3px 8px;border-radius:6px;border:1px solid var(--border)}
   .modal{position:fixed;inset:0;z-index:60;display:none;background:#0a0b0ccc;overflow:auto;padding:46px 20px}
   .modal.open{display:block}
@@ -141,7 +141,7 @@
   .std-row .tg[contenteditable]{outline:none;min-width:40px}
   .std-desc[contenteditable]{outline:1px dashed var(--border2);outline-offset:2px;border-radius:3px}
   .xrm{flex:0 0 auto;background:none;border:none;color:var(--faint);cursor:pointer;font-size:12px;padding:0 2px;line-height:1}
-  .xrm:hover{color:#e0524b}
+  .xrm:hover{color:#a32e37}
   .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(8px);z-index:80;
     background:var(--panel2);border:1px solid var(--border2);color:var(--ink);font-size:12.5px;
     padding:9px 14px;border-radius:8px;opacity:0;pointer-events:none;transition:.18s;box-shadow:0 6px 20px #0007}
@@ -159,16 +159,19 @@
     --in:#8390a3;--out:#2f63d9;--c-low:#aab1bc;--c-med:#7f8998;--c-high:#4c5b70;--c-core:#2f63d9;
   }
   body{background:#fff;color:var(--ink);overflow:auto}
-  /* 免费模块图直接进入地图和模块详情，不展示四分视角或八维证据入口。 */
-  #lensApp{display:none!important}
-  .app{display:grid!important}
-  #homeBtn{display:none!important}
   .lens-app{min-height:100vh;background:#fff;padding:0 24px 64px}
   .lens-app.hidden{display:none}
   .lens-top{max-width:900px;margin:0 auto;padding:26px 0 0;display:flex;align-items:flex-start;gap:18px}
   .lens-brand{min-width:0;flex:1}
   .lens-brand h1{font-size:16px;line-height:1.35;margin:0;font-weight:680;color:var(--ink)}
   .lens-brand p{font-size:12px;margin:4px 0 0;color:var(--faint)}
+  .node.repair-changed{outline:2px solid #147759;outline-offset:2px}
+  .repair-summary{max-width:980px;margin:16px auto 0;padding:12px 16px;background:#eef6f3;border:1px solid #bdd8ce;border-radius:9px}
+  .repair-summary h2{margin:0 0 8px;font-size:15px}
+  .repair-modules{display:flex;gap:8px;flex-wrap:wrap}
+  .repair-modules button{font:inherit;background:white;border:1px solid #bdd8ce;border-radius:6px;padding:5px 8px;cursor:pointer;color:inherit}
+  .repair-evidence dd{margin:3px 0 10px;overflow-wrap:anywhere;white-space:pre-line}
+  .repair-evidence dt{font-weight:650}
   .version-link{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:2px 0;cursor:pointer}
   .version-link:hover,.version-link:focus-visible{color:var(--accent);outline:none;text-decoration:underline}
   .lens-tabs{max-width:900px;margin:44px auto 0;display:flex;gap:32px;border-bottom:1px solid var(--border)}
@@ -192,6 +195,19 @@
   .issue-arrow{color:var(--faint);text-align:right}
   .empty-issues{padding:20px 0;border-bottom:1px solid var(--border);font-size:14px;color:var(--muted)}
   .delta-line{margin-top:22px;font-size:12.5px;color:var(--faint)}
+  .pulse-strip{margin-top:12px;padding:10px 14px;border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;background:var(--bg2);display:flex;flex-wrap:wrap;gap:12px 18px;align-items:center;font-size:12.5px;color:var(--muted)}
+  .pulse-strip strong{color:var(--ink)}
+  .pulse-pill{display:inline-flex;align-items:center;gap:5px}
+  .pulse-warn{color:#95620c;font-weight:620}
+  .pulse-risk{color:#b23a35;font-weight:650}
+  .ledger-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:18px 0 24px}
+  .ledger-card{border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--bg2)}
+  .ledger-card .lk{font-size:12px;color:var(--muted)}
+  .ledger-card .lv{font-size:20px;font-weight:700;color:var(--ink);margin:4px 0}
+  .ledger-card .ls{font-size:12px;color:var(--faint);line-height:1.45}
+  .meta-box{border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--bg2);margin:10px 0 12px;font-size:12px;line-height:1.55;color:var(--muted)}
+  .meta-box b{color:var(--ink)}
+  .fid-badge{font-family:var(--mono);font-size:10px;padding:1px 6px;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-weight:650}
   .lens-actions{display:flex;gap:22px;flex-wrap:wrap;margin-top:26px}
   .text-link{border:0;background:transparent;color:var(--accent);font:inherit;font-size:13px;padding:0;cursor:pointer;text-decoration:none}
   .text-link:hover{text-decoration:underline}
@@ -208,7 +224,7 @@
   .version-grid{display:grid;grid-template-columns:160px 1fr;border-top:1px solid var(--border);margin-top:22px}
   .version-grid div{padding:13px 0;border-bottom:1px solid var(--border);font-size:13px}
   .version-grid .key{color:var(--muted)}
-  .app{display:grid!important}
+  .app{display:none!important}
   .app.open{display:grid!important;position:fixed;inset:0;z-index:30;background:var(--bg)}
   .app header{background:#fff}
   .node.sel{background:#eef3ff;box-shadow:0 0 0 1px var(--accent),0 6px 22px rgba(47,99,217,.14)}
@@ -220,22 +236,45 @@
     .lens-main{padding-top:38px}.lens-main h2{font-size:23px}.verdict{display:block}.verdict-text{margin-top:8px}.verdict-score{display:block;margin:8px 0 0}
     .issue-row{grid-template-columns:86px 1fr 16px;gap:10px}.version-grid{grid-template-columns:112px 1fr}
   }
+  .app header{flex-wrap:wrap;gap:8px}
+  .app{grid-template-columns:minmax(0,1fr) min(38%,348px);grid-template-rows:auto minmax(0,1fr)}
+  .app header>div,.node{max-width:100%;min-width:0;overflow-wrap:anywhere}
+  .app header h1{white-space:normal}
+  .joint-label{font-size:12px;margin-top:5px;color:#155e55;font-weight:600}
+  #returnSimple{color:#075e55;font-weight:700}
+  @media(max-width:720px){
+    .app{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr) minmax(0,1fr)}
+    .app header{grid-column:1;padding:6px;gap:4px;max-height:32vh;overflow:auto}
+    .app header .spacer,.app header .mark,.app header .sub{display:none}
+    .app header>div{width:100%}
+    .app .search{width:45%;padding:4px}
+    .app header .btn,.app header select{font-size:11px;padding:5px;max-width:46%}
+    .app aside,.app .board-wrap{grid-column:1;grid-row:auto;min-height:0;min-width:0}
+    .app .board{min-width:0;padding:10px}
+    .app .band-head{flex-wrap:wrap}
+    .app .node{flex:1 1 130px}
+  }
 </style>
 </head>
 <body>
+__OVERVIEW__
+<div id="professional" hidden>
 <div class="lens-app" id="lensApp">
   <header class="lens-top">
     <div class="lens-brand">
       <h1 id="lensProject">Architecture review</h1>
       <p id="lensSub"></p>
     </div>
+    <button type="button" class="btn" id="backSimple">返回简洁模式</button>
     <button class="version-link" id="versionBtn" type="button"></button>
   </header>
+  <section id="repairSummary" class="repair-summary"></section>
   <nav class="lens-tabs" id="lensTabs" aria-label="Architecture lenses"></nav>
   <main class="lens-main" id="lensMain"></main>
 </div>
 <div class="app">
   <header>
+    <button class="btn" id="returnSimple">返回简洁模式</button>
     <div class="mark"></div>
     <div>
       <h1 id="projTitle">Functional Architecture Map</h1>
@@ -276,8 +315,12 @@
 </div>
 <div class="modal" id="stdModal"></div>
 
+</div>
 <script>
 const DATA = __ARCH_DATA__;
+__READER_CODE__
+function startExpert(){
+
 const M = DATA.modules || [];
 const BANDS = DATA.bands || [];
 const SPINE = DATA.spine || [];
@@ -287,6 +330,8 @@ const LENSES = DATA.architectureLenses || [];
 const DIMENSIONS = DATA.architectureDimensions || [];
 const AUDIT_VERSION = DATA.auditVersion || {};
 const AUDIT_DELTA = DATA.auditDelta || null;
+const REPAIR = DATA.repairReview || null;
+const LEDGER = DATA.maintenanceLedger || null;
 /* HTML-escape every string that comes from modules.json (labels, descriptions,
    findings, tags, paths, meta, themes, standard) before it enters innerHTML. The only
    trusted HTML is the template's own i18n strings (tl) and the structural markup. */
@@ -318,6 +363,24 @@ function deltaText(){
   const u=AUDIT_DELTA.unknownChanged||0;
   return LANG==="zh"?`较上一版：新增 ${n} · 已解决 ${r} · 持续 ${p} · 待确认变化 ${u}`:`Since previous: ${n} new · ${r} resolved · ${p} persisting · ${u} unknown changes`;
 }
+function pulseStripHTML(){
+  if(!LEDGER||!LEDGER.auditProgress||!LEDGER.auditProgress.total) return "";
+  const p=LEDGER.auditProgress;
+  const parts=[];
+  parts.push(`<span class="pulse-pill">${LANG==="zh"?"就绪度":"Readiness"}: <strong>${p.fresh}/${p.total} (${p.readyPct}%)</strong></span>`);
+  if(LEDGER.overLimitCount||LEDGER.nearLimitCount){
+    const n=(LEDGER.overLimitCount||0)+(LEDGER.nearLimitCount||0);
+    parts.push(`<span class="pulse-pill pulse-risk">${LANG==="zh"?`容量预警 ${n} 模块`:`${n} near/over LoC limit`}</span>`);
+  }
+  if(LEDGER.persistentAgingCount||LEDGER.reopenedCount){
+    parts.push(`<span class="pulse-pill pulse-warn">${LANG==="zh"?`跨版老化 ${LEDGER.persistentAgingCount||0} · 复发 ${LEDGER.reopenedCount||0}`:`Aging ${LEDGER.persistentAgingCount||0} · Reopened ${LEDGER.reopenedCount||0}`}</span>`);
+  }
+  const indirect=(p.testStale||[]).length+(p.contractStale||[]).length;
+  if(indirect){
+    parts.push(`<span class="pulse-pill pulse-warn">${LANG==="zh"?`测试/契约失效 ${indirect}`:`Indirect stale ${indirect}`}</span>`);
+  }
+  return `<div class="pulse-strip">${parts.join("")}</div>`;
+}
 function renderLens(id){
   const lens=LENSES.find(x=>x.id===id)||LENSES[0];
   if(!lens){
@@ -335,7 +398,37 @@ function renderLens(id){
     <div class="verdict"><span class="status-word status-${esc(lens.status)}">${esc(statusText(lens.status))}</span><span class="verdict-text">${esc(lens.summary)}</span>${score}</div>
     <div class="issue-list">${issueRows}</div>
     <div class="delta-line">${esc(deltaText())}</div>
-    <div class="lens-actions"><button class="text-link" type="button" data-action="dimensions" data-lens="${esc(lens.id)}">${LANG==="zh"?"查看八维证据":"View dimension evidence"}</button><button class="text-link" type="button" data-action="map">${LANG==="zh"?"查看模块图":"Open module map"}</button></div>`;
+    ${pulseStripHTML()}
+    <div class="lens-actions"><button class="text-link" type="button" data-action="dimensions" data-lens="${esc(lens.id)}">${LANG==="zh"?"查看八维证据":"View dimension evidence"}</button><button class="text-link" type="button" data-action="ledger">${LANG==="zh"?"长期维护账本":"Maintainability ledger"}</button><button class="text-link" type="button" data-action="map">${LANG==="zh"?"查看模块图":"Open module map"}</button></div>`;
+}
+function renderLedger(){
+  renderTabs("");
+  const p=(LEDGER&&LEDGER.auditProgress)||{total:M.length,fresh:0,stale:0,unaudited:0,testStale:[],contractStale:[],readyPct:0};
+  const aging=(LEDGER&&LEDGER.agingIssues)||[];
+  const trends=(LEDGER&&LEDGER.locTrends)||[];
+  const agingRows=aging.length?aging.map(a=>{
+    const idTag=a.findingId?`<span class="fid-badge">${esc(a.findingId)}</span> `:"";
+    const reTag=a.reopened?`<span class="pulse-risk">[${LANG==="zh"?"复发":"REOPENED"}]</span> `:"";
+    const ageLabel=LANG==="zh"?`自 ${a.sinceVersion} · 存续 ${a.ageVersions} 版`:`since ${a.sinceVersion} · ${a.ageVersions}v`;
+    return `<button class="issue-row" type="button" data-module="${esc(a.moduleId)}"><span class="issue-label">${esc(a.severity)} · ${esc(a.moduleLabel)}</span><span class="issue-text">${idTag}${reTag}${esc(a.text)}<br><span class="evidence-where">${esc(a.location)} · ${esc(ageLabel)}</span></span><span class="issue-arrow" aria-hidden="true">→</span></button>`;
+  }).join(""):`<div class="empty-issues">${LANG==="zh"?"当前无未闭环的 HIGH/MED 老化问题。":"No open HIGH/MED aging issues."}</div>`;
+  const trendRows=trends.length?trends.map(t=>{
+    const badge=t.overLimit?(LANG==="zh"?"已超限":"OVER"):(t.nearLimit?(LANG==="zh"?`仅剩 ${t.remaining} 行`:`${t.remaining} left`):(LANG==="zh"?"关注":"watch"));
+    const cls=t.overLimit||t.nearLimit?"pulse-risk":"pulse-warn";
+    const dStr=t.deltaFromFirst!=null?` (${t.deltaFromFirst>=0?"+":""}${t.deltaFromFirst})`:"";
+    return `<button class="issue-row" type="button" data-module="${esc(t.id)}"><span class="issue-label ${cls}">${esc(badge)}</span><span class="issue-text"><strong>${esc(t.label)}</strong> · ${Number(t.loc).toLocaleString()} / ${Number(t.limit).toLocaleString()} LoC${esc(dStr)}</span><span class="issue-arrow" aria-hidden="true">→</span></button>`;
+  }).join(""):`<div class="empty-issues">${LANG==="zh"?"全部模块源码行数均在 4,000 行健康线以内。":"All modules are within the 4,000 LoC guideline."}</div>`;
+  lensMain.innerHTML=`<div class="back-line"><button class="text-link" type="button" data-action="lens" data-lens="split">← ${LANG==="zh"?"返回结论":"Back to verdict"}</button></div>
+    <div class="lens-kicker">${LANG==="zh"?"长期维护账本":"Maintainability ledger"}</div>
+    <h2>${LANG==="zh"?"跨版本架构债、容量红线与分批就绪度":"Cross-version aging, LoC budget & readiness"}</h2>
+    <div class="ledger-grid">
+      <div class="ledger-card"><div class="lk">${LANG==="zh"?"分批复核就绪度":"Audit readiness"}</div><div class="lv">${p.fresh} / ${p.total} (${p.readyPct}%)</div><div class="ls">${LANG==="zh"?`待审 ${p.stale+p.unaudited} · 历史基线 ${LEDGER?LEDGER.historyCount:0} 版`:`Pending ${p.stale+p.unaudited} · ${LEDGER?LEDGER.historyCount:0} retained versions`}</div></div>
+      <div class="ledger-card"><div class="lk">${LANG==="zh"?"HIGH/MED 老化与复发":"Aging & reopened"}</div><div class="lv">${LEDGER?LEDGER.persistentAgingCount:0} / ${LEDGER?LEDGER.reopenedCount:0}</div><div class="ls">${LANG==="zh"?`存续 ≥2 版 / 复发项（总未闭环 ${LEDGER?LEDGER.agingTotal:0}）`:`≥2 versions / reopened (${LEDGER?LEDGER.agingTotal:0} total)`}</div></div>
+      <div class="ledger-card"><div class="lk">${LANG==="zh"?"测试网与契约失效":"Test & contract stale"}</div><div class="lv">${(p.testStale||[]).length} / ${(p.contractStale||[]).length}</div><div class="ls">${LANG==="zh"?"生产哈希未变但测试或上游契约已变":"Unchanged source with test/upstream drift"}</div></div>
+    </div>
+    <section class="dimension-block"><div class="dimension-head"><h3>${LANG==="zh"?"跨版本未闭环 HIGH/MED 风险":"Open HIGH/MED aging issues"}</h3></div><div class="issue-list" style="margin-top:8px">${agingRows}</div></section>
+    <section class="dimension-block"><div class="dimension-head"><h3>${LANG==="zh"?"模块容量预警与增长热点":"Module LoC budget & growth"}</h3></div><div class="issue-list" style="margin-top:8px">${trendRows}</div></section>
+    <div class="lens-actions"><button class="text-link" type="button" data-action="lens" data-lens="split">← ${LANG==="zh"?"返回四透镜":"Back to lenses"}</button><button class="text-link" type="button" data-action="map">${LANG==="zh"?"查看模块图":"Open module map"}</button></div>`;
 }
 function renderDimensions(lensId,focusId){
   const lens=LENSES.find(x=>x.id===lensId)||LENSES[0];
@@ -373,7 +466,47 @@ function openMap(moduleId){
   requestAnimationFrame(()=>{if(moduleId&&M.some(m=>m.id===moduleId))select(moduleId);else clearSel();});
 }
 function closeMap(){mapApp.classList.remove("open");lensApp.classList.remove("hidden");renderLens("split");}
+function textFor(zh,en){return LANG==="zh"?zh:en;}
+function scoreLabel(score,grade){
+  return `<span style="color:${healthColor(score)}">${esc(score)} · ${esc(grade)}</span>`;
+}
+function repairRows(rows){
+  return `<dl class="repair-evidence">${rows.map(([label,value])=>`<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join("")}</dl>`;
+}
+function renderRepairSummary(){
+  const box=document.getElementById("repairSummary");
+  if(!REPAIR?.modules || !Object.keys(REPAIR.modules).length){
+    box.textContent=textFor("此视图无留存的同尺度复评证据","No retained comparable repair assessment for this view");
+    return;
+  }
+  const items=Object.entries(REPAIR.modules).map(([id,row])=>{
+    const m=byId[id];
+    if(!m) return "";
+    const label=row.changed?textFor("已改动","Changed"):textFor("受影响","Affected");
+    const delta=row.delta>0?"+"+row.delta:row.delta;
+    return `<button type="button" data-repair-module="${esc(id)}">${esc(m.label)} · ${label} · ${scoreLabel(row.before,row.beforeGrade)} → ${scoreLabel(row.after,row.afterGrade)} (${delta})</button>`;
+  });
+  box.innerHTML=`<h2>${esc(REPAIR.issue)} · ${textFor("修复复评","Repair reassessment")}</h2><div class="repair-modules">${items.join("")}</div>`;
+  box.onclick=e=>{const item=e.target.closest("[data-repair-module]");if(item)openMap(item.dataset.repairModule);};
+}
+function repairDetail(m){
+  const row=REPAIR?.modules[m.id];
+  if(!row) return "";
+  const issues=Object.values(REPAIR.issues);
+  const problem=issues.map(i=>[i.location,i.text||i.summary].filter(Boolean).join(" · ")).join("\n");
+  const proofs=Object.values(REPAIR.acceptance);
+  const basis=b=>[b.rubric,b.anchor,b.reason,b.evidence].join(" · ");
+  return repairRows([
+    [textFor("修前问题","Before"),problem],
+    [textFor("实际改动","Implemented"),[REPAIR.rootCause,...proofs.map(p=>p.resolution)].join("\n")],
+    [textFor("修后遗留","Remaining"),(m.findings||[]).map(f=>f.loc+" · "+f.text).join("\n")||textFor("本次评审未记录遗留问题","No remaining findings recorded")],
+    [textFor("修前评分依据","Before score evidence"),basis(row.beforeBasis)],
+    [textFor("修后评分依据","After score evidence"),basis(row.afterBasis)],
+    [textFor("回归与验收","Regression and acceptance"),[row.afterBasis.regression,...proofs.map(p=>[p.regression,p.reviewer,p.independentReview].join(" · "))].join("\n")]
+  ]);
+}
 function bindLensShell(){
+  renderRepairSummary();
   document.getElementById("lensProject").textContent=META.project||"Project";
   document.getElementById("lensSub").textContent=LANG==="zh"?"长期维护架构审计":"Maintainability architecture review";
   const vb=document.getElementById("versionBtn");vb.textContent=versionLabel();vb.onclick=renderVersion;
@@ -384,6 +517,7 @@ function bindLensShell(){
     const mod=e.target.closest("[data-module]");if(mod){openMap(mod.dataset.module);return;}
     const a=e.target.closest("[data-action]");if(!a)return;
     if(a.dataset.action==="dimensions")renderDimensions(a.dataset.lens);
+    else if(a.dataset.action==="ledger")renderLedger();
     else if(a.dataset.action==="map")openMap();
     else if(a.dataset.action==="lens")renderLens(a.dataset.lens||"split");
   });
@@ -391,7 +525,7 @@ function bindLensShell(){
 let BAD_TAGS = new Set(["monkeypatch","fallback","legacy","dual-format","stub","fake-output","bloat","duplication","glue","silent-except","silent-catch","any-escape","over-fit","god-component","placeholder"]);
 
 /* ---------- i18n: display language via meta.lang (module names never translated) ---------- */
-const LANG = META.lang || "en";
+const LANG = META.lang || "zh";
 const I18N = {
  en:{ mapSuffix:"· Functional Architecture Map", sub:"functional modules · call hierarchy · coupling · quality score · LoC",
    report:"report", searchPh:"Find a module…", allGrades:"All grades", anyIssue:"Any issue", scrollNote:"click a module · scroll to pan",
@@ -429,7 +563,7 @@ const I18N = {
    stdEditBtn:"编辑", stdDone:"完成", stdExport:"导出", stdReset:"重置", stdAddTag:"+ 标签",
    stdEditHint:"编辑中 —— 改动保存在本浏览器。导出 → 存为 <code>.codemap/standard.json</code> 即永久生效并被审计采用。",
    stdNewTagId:"新标签 id（如 perf-risk、security）：", stdExported:"已生成 standard.json —— 放到 .codemap/ 下",
-   copyFix:"复制修复指令", copied:"已复制 —— 粘贴到 Claude Code / Codex",
+   copyFix:"复制修复指令", copied:"已复制 —— 粘贴到 AI 编程助手",
    trackedLoc:(l,f)=>`${l} 行（已跟踪）· ${f} 个文件` },
 };
 function tl(k){ const d=I18N[LANG]||I18N.en; return d[k]!=null?d[k]:(I18N.en[k]!=null?I18N.en[k]:k); }
@@ -480,7 +614,7 @@ const BUILTIN_STD = {
 };
 const STD_KEY = "codemap.standard."+(META.project||"default");
 function loadStdDraft(){ try{ const s=localStorage.getItem(STD_KEY); return s?JSON.parse(s):null; }catch(e){ return null; } }
-let STDDATA = JSON.parse(JSON.stringify(DATA.standard || BUILTIN_STD));
+let STDDATA = loadStdDraft() || JSON.parse(JSON.stringify(DATA.standard || BUILTIN_STD));
 const TAGMETA = {};
 function rebuildTagMeta(){
   for(const k in TAGMETA) delete TAGMETA[k];
@@ -493,28 +627,25 @@ rebuildTagMeta();
 
 /* problems POP (saturated red→amber), good RECEDES (pale low-sat green).
    The cue is saturation/lightness, not hue — colorblind-friendlier. */
-function healthColor(s){
-  if(s==null) return "#6b7280";
-  const stops=[[0,[224,78,74]],[42,[226,128,66]],[60,[222,172,52]],
-               [74,[214,180,72]],[82,[168,180,140]],[100,[150,178,150]]];
-  s=Math.max(0,Math.min(100,s));
-  let a=stops[0], b=stops[stops.length-1];
-  for(let i=0;i<stops.length-1;i++){ if(s>=stops[i][0] && s<=stops[i+1][0]){a=stops[i];b=stops[i+1];break;} }
-  const t=(s-a[0])/((b[0]-a[0])||1);
-  const c=a[1].map((v,k)=>Math.round(v+(b[1][k]-v)*t));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
+function healthColor(score){
+  if(score==null) return "#64748b";
+  if(score>=90) return "#176748";
+  if(score>=75) return "#455c74";
+  if(score>=60) return "#7a5204";
+  if(score>=40) return "#a5411e";
+  return "#a32e37";
 }
-const byId = Object.fromEntries(M.map(m=>[m.id,m]));
+const byId = Object.assign(Object.create(null),Object.fromEntries(M.map(m=>[m.id,m])));
 const dependentsOf = id => M.filter(m=>(m.deps||[]).includes(id)).map(m=>m.id);
 
 const board=document.getElementById("board");
 const svg=document.getElementById("edges");
 const detail=document.getElementById("detail");
-const cardEl={};
+const cardEl=Object.create(null);
 
 document.getElementById("projTitle").innerHTML = esc(META.project||"Project")+` <span>${tl('mapSuffix')}</span>`;
 document.getElementById("subLine").innerHTML = esc(META.subtitle||tl('sub'))+
-  (META.mdPath?`  ·  <a href="${esc(META.mdPath.split('/').pop())}" style="color:var(--accent);text-decoration:none">${tl('report')} ↗</a>`:"");
+  (META.mdPath?`  ·  <a href="${"./"+encodeURIComponent(String(META.mdPath).split(/[\\/]/).pop())}" style="color:var(--accent);text-decoration:none">${tl('report')} ↗</a>`:"");
 /* localize static header chrome (module names/labels are never translated) */
 document.querySelector(".scrollnote").textContent = tl("scrollNote");
 document.getElementById("search").placeholder = tl("searchPh");
@@ -524,14 +655,15 @@ document.getElementById("stdBtn").textContent = tl("btnStd");
 document.getElementById("gradeFilter").options[0].textContent = tl("allGrades");
 document.getElementById("tagFilter").options[0].textContent = tl("anyIssue");
 
-BANDS.forEach(b=>{
+const missing=M.filter(m=>!BANDS.some(b=>!b.wire&&b.id===m.band));
+[...BANDS,...(missing.length?[{t:"未分层",fallback:true}]:[])].forEach(b=>{
   if(b.wire){
     const w=document.createElement("div"); w.className="wire";
     w.innerHTML=`<div class="line"></div><div class="lbl">${esc(b.t||"boundary")}</div><div class="line"></div>`;
     board.appendChild(w); return;
   }
   const band=document.createElement("div"); band.className=`band tier-${b.tier||""}`;
-  const items=M.filter(m=>m.band===b.id);
+  const items=b.fallback?missing:M.filter(m=>m.band===b.id);
   const gloc=items.reduce((a,m)=>a+(m.loc||0),0);
   const head=document.createElement("div"); head.className="band-head";
   head.innerHTML=`<span class="t">${esc(b.t||b.id)}</span><span class="d">${esc(b.d||"")}</span>`+
@@ -541,10 +673,18 @@ BANDS.forEach(b=>{
   items.forEach(m=>{
     const n=document.createElement("div");
     n.className=`node c-${m.coupling||"low"}`; n.dataset.id=m.id;
+    if(REPAIR?.modules[m.id]?.changed) n.classList.add("repair-changed");
     if(m.score!=null) n.style.setProperty("--h",healthColor(m.score));
     const chip=m.score!=null?`<span class="chip">${m.score}</span>`:"";
     const locStr=m.loc!=null?` · ${Number(m.loc).toLocaleString()} ${tl('locUnit')}`:"";
     n.innerHTML=`${chip}<div class="lab">${esc(m.label)}</div><div class="meta">${esc(m.grade||"–")} · ${(m.deps||[]).length}→ ${dependentsOf(m.id).length}←${locStr}</div>`;
+    const mark=document.createElement("div");
+    mark.className="joint-label";
+    mark.textContent=[m.freshness,m.detach.detail].filter(Boolean).join(" · ");
+    n.append(mark);
+    n.tabIndex=0;
+    n.setAttribute("role","button");
+    n.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();n.click()}};
     n.addEventListener("click",e=>{e.stopPropagation();select(m.id)});
     body.appendChild(n); cardEl[m.id]=n;
   });
@@ -600,18 +740,42 @@ function showSpine(){
     ${legendHTML()}</div>`;
   bindGo();
 }
+function reviewMetaHTML(m){
+  const parts=[];
+  const rm=m.reviewMeta;
+  if(rm&&typeof rm==="object"){
+    const bits=[rm.coverage,rm.reviewerMode,rm.confidence?`confidence:${rm.confidence}`:""].filter(Boolean);
+    if(bits.length) parts.push(`<div><b>${LANG==="zh"?"审查覆盖":"Coverage"}:</b> ${esc(bits.join(" · "))}</div>`);
+    if(rm.notes) parts.push(`<div>${esc(rm.notes)}</div>`);
+    if(Array.isArray(rm.dependsOn)&&rm.dependsOn.length) parts.push(`<div><b>${LANG==="zh"?"契约依赖":"Contracts"}:</b> ${esc(rm.dependsOn.join(", "))}</div>`);
+  }else if(m.legacyCoverageNote){
+    parts.push(`<div><b>${LANG==="zh"?"审查覆盖（归档笔记）":"Coverage (legacy note)"}:</b> ${esc(m.legacyCoverageNote)}</div>`);
+  }
+  const testCnt=Array.isArray(m.tests)?m.tests.length:0;
+  const testStale=(m.auditedTestsHash!=null&&m.testsHash!=null&&m.auditedTestsHash!==m.testsHash);
+  if(testCnt||testStale){
+    const ts=testStale?` <span class="pulse-warn">[${LANG==="zh"?"测试已变":"test_stale"}]</span>`:"";
+    parts.push(`<div><b>${LANG==="zh"?"回归网":"Tests"}:</b> ${testCnt} ${LANG==="zh"?"项":"entries"}${ts}</div>`);
+  }
+  if(m.lastFix&&typeof m.lastFix==="object"){
+    const ftag=m.lastFix.finding?` (${esc(m.lastFix.finding)})`:"";
+    parts.push(`<div><b>${LANG==="zh"?"最近修复":"Last fix"}:</b> ${esc(m.lastFix.at||"")}${ftag} · ${m.lastFix.accepted?(LANG==="zh"?"已验收":"accepted"):(LANG==="zh"?"待验收":"pending")}</div>`);
+  }
+  return parts.length?`<div class="meta-box">${parts.join("")}</div>`:"";
+}
 function auditHTML(m){
-  if(m.score==null) return "";
+  if(m.score==null) return reviewMetaHTML(m);
   const col=healthColor(m.score);
   const tags=(m.tags||[]).map(t=>`<span class="tg ${t==='clean'?'ok':(BAD_TAGS.has(t)?'bad':'')}">${esc(tagLabel(t))}</span>`).join("");
   const sevCls=s=>({HIGH:"HIGH",MED:"MED",LOW:"LOW"}[s]||"LOW");
   const fnd=(m.findings||[]).length
-    ? m.findings.map(f=>`<div class="finding sev-${sevCls(f.sev)}"><div class="top"><span class="sev sev-${sevCls(f.sev)}">${esc(f.sev)}</span><span class="loc">${esc(f.loc||"")}</span></div><div class="txt">${esc(f.text||"")}</div></div>`).join("")
+    ? m.findings.map(f=>`<div class="finding sev-${sevCls(f.sev)}"><div class="top"><span class="sev sev-${sevCls(f.sev)}">${esc(f.sev)}</span>${f.id?`<span class="fid-badge">${esc(f.id)}</span>`:""}<span class="loc">${esc(f.loc||"")}</span></div><div class="txt">${esc(f.text||"")}</div></div>`).join("")
     : `<div class="none">${tl('clean')}</div>`;
   return `<div class="reltitle" style="margin-top:6px">${tl('audit')}</div>`+`
     <div class="scorebox"><span class="big" style="color:${col}">${m.score}</span>
-      <span class="gr grade-${esc(m.grade)}">${esc(m.grade)}</span>
+      <span class="gr" style="color:${col}">${esc(m.grade)}</span>
       <span class="bar"><i style="width:${m.score}%;background:${col}"></i></span></div>
+    ${reviewMetaHTML(m)}
     <div class="tagchips">${tags}</div><div class="findings">${fnd}</div>`;
 }
 function renderDetail(m,outs,ins){
@@ -622,11 +786,16 @@ function renderDetail(m,outs,ins){
       ${m.loc!=null?`<span class="pill">${Number(m.loc).toLocaleString()} ${tl('locUnit')}</span>`:""}
       <span class="pill">${outs.length} ${tl('deps')}</span><span class="pill">${ins.length} ${tl('dependents')}</span></div>
     ${m.desc?`<div class="reltitle">${tl('about')}</div><p class="desc">${esc(m.desc)}</p>`:""}
+    <div class="joint-label">${esc(m.detach.detail)}</div>
+    ${repairRows([["评分状态",m.freshness||"已审查"],["评分依据",m.reviewMeta?.scoreBasis?.reason||m.legacyCoverageNote||"未记录"],
+      ["评分证据",m.reviewMeta?.scoreBasis?.evidence||"未记录"],["拆卸原因",m.detach.reason||"待验证"],
+      ["拆卸依据",m.detach.evidence||"待验证"],["拆掉后",m.detach.impact||"待验证"],["怎样验证",m.detach.test||"待验证"]])}
     ${auditHTML(m)}
     <div class="reltitle"><span class="dotc" style="background:var(--out)"></span>${tl('dependsOn')}</div>
     <div class="rel">${li(outs)}</div>
     <div class="reltitle"><span class="dotc" style="background:var(--in)"></span>${tl('usedBy')}</div>
     <div class="rel">${li(ins)}</div>
+    ${repairDetail(m)}
     ${m.score!=null?`<button class="btn clearbtn" id="copyFixBtn" style="margin-top:14px">${tl('copyFix')} ↗</button>`:""}
     <button class="btn clearbtn" id="clearBtn" style="margin-top:8px">${tl('clearSel')}</button></div>`;
   bindGo(); document.getElementById("clearBtn").addEventListener("click",clearSel);
@@ -674,12 +843,13 @@ function renderReport(){
       <div class="stat"><div class="n grade-A">${gc.A}</div><div class="l">A</div></div>
       <div class="stat"><div class="n grade-B">${gc.B}</div><div class="l">B</div></div>
       <div class="stat"><div class="n grade-C">${gc.C}</div><div class="l">C</div></div>
-      <div class="stat"><div class="n grade-D" style="color:#e0524b">${gc.D+gc.F}</div><div class="l">D/F</div></div>
+      <div class="stat"><div class="n grade-D">${gc.D}</div><div class="l">D</div></div>
+      <div class="stat"><div class="n grade-F">${gc.F}</div><div class="l">F</div></div>
     </div>
     <h3>${tl('worst')}</h3>
     <div class="rel">${worst.map(m=>`<button data-go="${esc(m.id)}"><span>${esc(m.label)}</span><span class="bnd" style="color:${healthColor(m.score)}">${m.score} · ${esc(m.grade)}</span></button>`).join("")}</div>
     ${topTags.length?`<h3>${tl('commonTags')}</h3><div class="tagchips">${topTags.map(([t,n])=>`<span class="tg bad">${esc(tagLabel(t))} ·${n}</span>`).join("")}</div>`:""}
-    ${REPORT_THEMES.length?`<h3>${tl('themes')}</h3>${REPORT_THEMES.map(([h,b])=>`<p class="theme"><b>${esc(h)}.</b> ${esc(b)}</p>`).join("")}`:""}
+    ${REPORT_THEMES.length?`<h3>${tl('themes')}</h3>${REPORT_THEMES.map(t=>{const h=Array.isArray(t)?t[0]:(t&&t.headline)||"";const b=Array.isArray(t)?t[1]:(t&&t.body)||"";return `<p class="theme"><b>${esc(h)}.</b> ${esc(b)}</p>`;}).join("")}`:""}
     <button class="btn clearbtn" id="toMapBtn">${tl('backToMap')}</button></div>`;
   bindGo(); document.getElementById("toMapBtn").addEventListener("click",clearSel);
 }
@@ -814,6 +984,10 @@ document.getElementById("healthBtn").textContent=tl("colorHealth");
 renderIntro();
 bindLensShell();
 renderLens("split");
+document.getElementById("returnSimple").onclick=leaveExpert;
+document.getElementById("backSimple").onclick=leaveExpert;
+return openMap;
+}
 </script>
 </body>
 </html>

@@ -1,31 +1,73 @@
-# Architecture Review Report Only（副本·免费版）
+# Architecture Review · 免费版
 
-这是面向用户的免费开源只读版。默认架构审计入口为 `architecture-review-plus`；
-本目录只在用户明确选择免费版时使用。
+[中文安装与使用](INSTALL.zh-CN.md) · [Download ZIP](https://github.com/liujianpeng678-hash/architecture-review-free/archive/refs/heads/main.zip)
 
-This skill audits functional modules, records independent 0–100 quality scores,
-and emits an evidence-backed Markdown report with immutable audit versions.
+Open `.codemap/audit-site.html` after the first complete retained review. Switch versions, inspect the core user flows, and compare evidence-backed proposals. Select a module to see which other modules must change with it. Professional mode keeps the dependency map and original scores available. Copying a proposal does not run it.
 
-It is a report-focused free copy: retained audit versions remain Markdown-only,
-while the Chinese dashboard opens the free module map. The four-lens shell and
-eight-dimension evidence screen are omitted; module search, filters, details, and
-dependency highlighting remain. It has no repair plan or bridge.
+The public free package uses `$architecture-review-report-only` for compatibility. Keep only one installation. Python 3.9+ and a coding agent are sufficient. No activation, hosted dashboard or separate skill installation is required. Review records stay in the project. Keep reports private if they contain proprietary code or findings.
 
-## Plus 连接器（可选）
+## Install
 
-`client/plus_client.py` 不包含 Plus 核心 Skill。它只上传本机审计摘要，接收授权任务，
-并调用用户自己的本地 Agent 修复；源码始终留在本机。
+The current skill is published at the root of
+[`liujianpeng678-hash/architecture-review-free`](https://github.com/liujianpeng678-hash/architecture-review-free).
+Requires Python 3.9+ and an AI coding agent that can read local files and run
+Python scripts. The engine uses only the Python standard library. Your agent/model
+account is separate from this free skill.
 
-## Quick start
+For Codex, ask its skill installer:
 
-\`\`\`text
-python scripts/scan.py --root <project> --state <project>/.codemap/modules.json --write
-python scripts/render.py --state <project>/.codemap/modules.json --out-md <project>/.codemap/codemap.md
+```text
+Use $skill-installer to install https://github.com/liujianpeng678-hash/architecture-review-free (the skill is at the repository root).
+```
+
+Or clone into the user skill directory documented by
+[Codex](https://learn.chatgpt.com/docs/build-skills):
+
+```sh
+git clone https://github.com/liujianpeng678-hash/architecture-review-free.git "$HOME/.agents/skills/architecture-review-free"
+```
+
+The same command works in PowerShell. Keep only one installed copy if you already
+use an older skill location. If the skill does not appear, restart Codex. Open your
+target project and invoke **`$architecture-review-report-only`**, for example:
+
+```text
+Use $architecture-review-report-only to review this project's module boundaries and dependencies.
+Explain findings with code evidence and generate the interactive report.
+```
+
+To update a Git installation, run `git -C "$HOME/.agents/skills/architecture-review-free" pull --ff-only`.
+If you have edited the installed files, preserve those edits before updating.
+Without Git, download the ZIP above and extract the complete repository folder into
+the skill directory; `SKILL.md` must be directly inside `architecture-review-free`.
+Other agents can use the complete folder in their supported skill location or read
+its `SKILL.md` directly; automatic discovery depends on the host.
+
+Keep all scripts, references and assets together. This version replaces the previous
+repository-root implementation. Project audit data lives in the project's `.codemap/`
+directory, not inside the installed skill.
+
+## Review workflow
+
+Ask your agent to follow [SKILL.md](SKILL.md) and the [report protocol](reference/READER.md).
+The agent traces real operations and records module evidence, removal conditions, priorities and proposals. The HTML only renders recorded evidence. Missing information stays unverified. The default view covers core flows, priority problems and solutions. Professional mode opens the original module map. The first complete retained review creates the local version site. Reopen the same site after each update.
+
+The project keeps its own audit state. Run these checks from the installed folder, replacing the project path:
+
+```sh
 python scripts/version.py status --root <project>
-python scripts/version.py publish --root <project>
 python scripts/version.py verify --root <project>
-python scripts/dashboard.py --root <project> --state <project>/.codemap/modules.json --out-html <project>/.codemap/audit-dashboard.html --open
-\`\`\`
+```
 
-Read SKILL.md, reference/STANDARDS.md, and reference/DATA_MODEL.md before
-running a scored audit.
+Existing Markdown reports and the previous dashboard command remain supported. To refresh a working report from existing state:
+
+```sh
+python scripts/render.py --state <project>/.codemap/modules.json --out-md <project>/.codemap/codemap.md
+python scripts/dashboard.py --root <project> --state <project>/.codemap/modules.json --out-html <project>/.codemap/audit-dashboard.html --open
+```
+
+No audit data or application code is uploaded by the reporting scripts. Review the evidence before sharing reports. Repair commands require explicit scope, trusted tests and the original acceptance gates.
+
+## License
+
+[MIT](LICENSE) © 2026 Xingyu Chen.

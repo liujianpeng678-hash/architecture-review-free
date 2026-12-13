@@ -4,7 +4,7 @@
 The architecture state file (modules.json) is the source of truth. Each module
 declares `paths` (a list of globs, relative to the project root). This script:
 
-  * resolves each module's files, counts lines (LoC) and computes a content hash
+  * resolves each module's files, counts source-code lines and computes a content hash
     (sha256 over sorted "relpath:sha256(bytes)" pairs) that is stable across
     checkouts (depends on content, not mtime);
   * compares the fresh content hash to `auditedHash` (the hash captured the last
@@ -23,10 +23,17 @@ current HEAD into `meta.rev` (run at the end of a successful update/generate).
 Output (stdout): a JSON report the orchestrator uses to decide what to re-audit.
 Stdlib only.
 """
-import argparse, glob, hashlib, json, os, subprocess, sys
+import argparse, glob, hashlib, json, os, shutil, subprocess, sys, tempfile
 
 from audit_contract import AuditContract, AuditContractError, format_contract_error
-from audit_state import AuditStateRepository
+from audit_state import AuditStateRepository, dependency_evidence_stale, test_evidence_stale
+
+
+MODULE_LOC_WARNING = 4_000
+MODULE_LOC_LIMIT = 5_000
+LARGE_FILE_CACHE_BYTES = 65_536
+SCAN_CACHE_SCHEMA = 1
+_GIT_BIN = False
 
 
 def effective_standard_path(state_path):
@@ -41,12 +48,39 @@ def fail(message):
     raise SystemExit("scan: ERROR — " + message)
 
 
+def _resolve_git():
+    global _GIT_BIN
+    if _GIT_BIN is not False:
+        return _GIT_BIN
+    found = shutil.which("git")
+    if not found and os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        candidates = [
+            r"C:\Program Files\Git\cmd\git.exe",
+            r"C:\Program Files (x86)\Git\cmd\git.exe",
+            os.path.join(local_app, "Programs", "Git", "cmd", "git.exe") if local_app else "",
+        ]
+        if local_app:
+            gh_desktop = sorted(
+                glob.glob(os.path.join(local_app, "GitHubDesktop", "app-*", "resources", "app", "git", "cmd", "git.exe")),
+                reverse=True,
+            )
+            candidates.extend(gh_desktop)
+        found = next((p for p in candidates if p and os.path.isfile(p)), None)
+    _GIT_BIN = found
+    return _GIT_BIN
+
+
 def git(root, *args):
+    git_bin = _resolve_git()
+    if not git_bin:
+        return None
     try:
-        r = subprocess.run(["git", "-C", root, *args],
-                           capture_output=True, text=True, timeout=15)
+        r = subprocess.run([git_bin, "-C", root, *args],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=15)
         return r.stdout.strip() if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
 
 
@@ -67,7 +101,7 @@ def git_changes_since(root, since):
 
 DEFAULT_EXCLUDES = [
     # vcs / editor
-    "/.git/", "/.svn/", "/.hg/", "/.idea/", "/.vs/", "/.codemap/",
+    "/.git/", "/.svn/", "/.hg/", "/.idea/", "/.vs/", "/.codemap/", "/.scan-cache.json",
     # build / output dirs (py, js/ts, rust, c#/.net, c/c++/cmake, jvm, swift, next/nuxt)
     "__pycache__", "/node_modules/", "/dist/", "/build/", "/out/", "/target/",
     "/bin/", "/obj/", "/cmake-build", "/.gradle/", "/pods/", "/.next/", "/.nuxt/",
@@ -82,23 +116,96 @@ DEFAULT_EXCLUDES = [
 ]
 
 
-def iter_files(root, patterns, excludes):
-    root = os.path.abspath(root)
+SOURCE_SUFFIXES = frozenset("""
+    .asm .s .c .cc .cpp .cxx .h .hh .hpp .hxx .cs .fs .fsx .vb
+    .m .mm .swift .java .kt .kts .scala .groovy .go .rs .zig
+    .py .pyw .pyi .rb .php .lua .pl .pm .r .dart .jl .ex .exs .erl .hrl
+    .sh .bash .zsh .fish .ps1 .psm1 .bat .cmd .tcl .nix
+    .js .mjs .cjs .jsx .ts .mts .cts .tsx .vue .svelte .astro
+    .html .htm .css .scss .sass .less .sql .graphql .gql
+    .gd .gdshader .gdshaderinc .shader .compute .hlsl .hlsli .glsl
+    .vert .frag .geom .comp .wgsl .metal .usf .ush .tf .cmake
+""".split())
+SOURCE_FILENAMES = frozenset({"makefile", "gnumakefile", "dockerfile", "containerfile", "cmakelists.txt"})
+
+
+def is_source_file(path):
+    name = os.path.basename(path).lower()
+    return name in SOURCE_FILENAMES or os.path.splitext(name)[1] in SOURCE_SUFFIXES
+
+
+def source_lines(path, data):
+    if not is_source_file(path):
+        return 0
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return len(data.decode("utf-16", errors="replace").splitlines())
+    if b"\x00" in data:
+        return 0
+    return data.count(b"\n") + int(bool(data) and not data.endswith(b"\n"))
+
+
+def _scan_cache_path(root, state_path):
+    state_dir = os.path.dirname(os.path.abspath(state_path))
+    if os.path.basename(state_dir).lower() == ".codemap":
+        return os.path.join(state_dir, ".scan-cache.json")
+    codemap_dir = os.path.join(os.path.abspath(root), ".codemap")
+    if os.path.isdir(codemap_dir):
+        return os.path.join(codemap_dir, ".scan-cache.json")
+    return None
+
+
+def _load_scan_cache(cache_path):
+    if not cache_path or not os.path.isfile(cache_path):
+        return {}
+    try:
+        with open(cache_path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+        if isinstance(payload, dict) and payload.get("schema") == SCAN_CACHE_SCHEMA:
+            files = payload.get("files")
+            if isinstance(files, dict):
+                return files
+    except (OSError, UnicodeError, ValueError):
+        pass
+    return {}
+
+
+def _save_scan_cache(cache_path, files_cache):
+    if not cache_path or not files_cache:
+        return
+    parent = os.path.dirname(cache_path)
+    if not os.path.isdir(parent):
+        return
+    temp_path = None
+    try:
+        fd, temp_path = tempfile.mkstemp(prefix=".tmp-scan-cache-", suffix=".json", dir=parent)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({"schema": SCAN_CACHE_SCHEMA, "files": files_cache}, handle, ensure_ascii=False)
+            handle.write("\n")
+        os.replace(temp_path, cache_path)
+        temp_path = None
+    except OSError:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
+def iter_files(root, patterns, excludes, glob_cache=None):
     seen = set()
     for pat in patterns:
-        for p in glob.glob(os.path.join(root, pat), recursive=True):
-            if not os.path.isfile(p):
-                continue
-            # Keep symlinks from expanding an audit module outside its root.
-            real_root = os.path.realpath(root)
-            real_path = os.path.realpath(p)
-            try:
-                if os.path.commonpath((real_root, real_path)) != real_root:
+        if glob_cache is not None and pat in glob_cache:
+            candidates = glob_cache[pat]
+        else:
+            candidates = []
+            for p in glob.glob(os.path.join(root, pat), recursive=True):
+                if not os.path.isfile(p):
                     continue
-            except ValueError:
-                continue
-            rp = os.path.relpath(p, root).replace("\\", "/")
-            low = "/" + rp.lower()
+                rp = os.path.relpath(p, root).replace("\\", "/")
+                candidates.append((p, rp, "/" + rp.lower()))
+            if glob_cache is not None:
+                glob_cache[pat] = candidates
+        for p, rp, low in candidates:
             if any(e in low for e in excludes):
                 continue
             if rp in seen:
@@ -107,24 +214,91 @@ def iter_files(root, patterns, excludes):
             yield p, rp
 
 
-def module_stats(root, module, excludes):
+def _inspect_file(full_path, rel_path, mem_cache, disk_cache, next_disk_cache, use_cache):
+    if rel_path in mem_cache:
+        return mem_cache[rel_path]
+    try:
+        st = os.stat(full_path)
+    except OSError:
+        return None
+    if use_cache and st.st_size >= LARGE_FILE_CACHE_BYTES:
+        cached = disk_cache.get(rel_path)
+        if (isinstance(cached, dict)
+                and cached.get("size") == st.st_size
+                and cached.get("mtimeNs") == st.st_mtime_ns
+                and isinstance(cached.get("sha256"), str)
+                and isinstance(cached.get("loc"), int)):
+            entry = (cached["loc"], cached["sha256"])
+            mem_cache[rel_path] = entry
+            next_disk_cache[rel_path] = cached
+            return entry
+    try:
+        with open(full_path, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    loc = source_lines(rel_path, data)
+    digest = hashlib.sha256(data).hexdigest()
+    entry = (loc, digest)
+    mem_cache[rel_path] = entry
+    if st.st_size >= LARGE_FILE_CACHE_BYTES:
+        next_disk_cache[rel_path] = {
+            "size": st.st_size,
+            "mtimeNs": st.st_mtime_ns,
+            "sha256": digest,
+            "loc": loc,
+        }
+    return entry
+
+
+TEST_SCAN_EXCLUDES = [
+    "/.git/", "/.svn/", "/.hg/", "/.idea/", "/.vs/", "/.codemap/", "/.scan-cache.json",
+    "__pycache__", "/node_modules/", "/dist/", "/build/", "/out/", "/target/",
+    "/bin/", "/obj/", "/.venv/", "/venv/", "/coverage/", "/.godot/",
+]
+
+
+def module_tests_hash(root, module, glob_cache=None, mem_cache=None,
+                      disk_cache=None, next_disk_cache=None, use_cache=True):
+    pats = module.get("tests") or []
+    if isinstance(pats, str):
+        pats = [pats]
+    if not pats:
+        return None
+    parts = []
+    mem = mem_cache if mem_cache is not None else {}
+    d_in = disk_cache if disk_cache is not None else {}
+    d_out = next_disk_cache if next_disk_cache is not None else {}
+    for p, rp in sorted(iter_files(root, pats, TEST_SCAN_EXCLUDES, glob_cache), key=lambda x: x[1]):
+        inspected = _inspect_file(p, rp, mem, d_in, d_out, use_cache)
+        if inspected is None:
+            continue
+        parts.append(rp + ":" + inspected[1])
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()
+
+
+def module_stats(root, module, excludes, glob_cache=None, mem_cache=None,
+                 disk_cache=None, next_disk_cache=None, use_cache=True):
     pats = module.get("paths") or []
     if isinstance(pats, str):
         pats = [pats]
     excl = list(excludes) + list(module.get("exclude", []))
     loc = 0
     parts = []
-    nfiles = 0
-    for p, rp in sorted(iter_files(root, pats, excl), key=lambda x: x[1]):
-        try:
-            data = open(p, "rb").read()
-        except OSError as exc:
-            raise OSError("cannot read module source {}: {}".format(rp, exc)) from exc
-        loc += data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
-        parts.append(rp + ":" + hashlib.sha256(data).hexdigest())
-        nfiles += 1
+    matched_rel = []
+    mem = mem_cache if mem_cache is not None else {}
+    d_in = disk_cache if disk_cache is not None else {}
+    d_out = next_disk_cache if next_disk_cache is not None else {}
+    for p, rp in sorted(iter_files(root, pats, excl, glob_cache), key=lambda x: x[1]):
+        matched_rel.append(rp)
+        inspected = _inspect_file(p, rp, mem, d_in, d_out, use_cache)
+        if inspected is None:
+            continue
+        floc, digest = inspected
+        loc += floc
+        parts.append(rp + ":" + digest)
     chash = hashlib.sha256("\n".join(parts).encode()).hexdigest() if parts else ""
-    return loc, chash, nfiles
+    return loc, chash, len(parts), matched_rel
 
 
 def main():
@@ -139,6 +313,8 @@ def main():
                     help="write fresh loc + contentHash back into the state")
     ap.add_argument("--stamp-rev", action="store_true",
                     help="cache current git HEAD into meta.rev (run at end of a successful update)")
+    ap.add_argument("--no-cache", action="store_true",
+                    help="force re-reading large assets instead of reusing .codemap/.scan-cache.json")
     args = ap.parse_args()
 
     try:
@@ -154,18 +330,36 @@ def main():
     # particular, .codemap must never make an audit stale by auditing itself.
     excludes = list(dict.fromkeys(DEFAULT_EXCLUDES + list(state.get("excludes") or [])))
     root = os.path.abspath(args.root)
+    use_cache = not args.no_cache
+    cache_path = _scan_cache_path(root, args.state) if use_cache else None
+    disk_cache = _load_scan_cache(cache_path) if cache_path else {}
+    next_disk_cache = {}
+    glob_cache = {}
+    mem_cache = {}
 
     buckets = {"fresh": [], "stale": [], "unaudited": [], "empty": []}
-    union_files = {}
+    test_stale = []
+    loc_mismatches = []
+    union_files = set()
     file_index = {}  # repo-relative path -> [module ids] (for git-change → module mapping)
     for m in state.get("modules", []):
-        loc, chash, nfiles = module_stats(root, m, excludes)
+        loc, chash, nfiles, matched_rel = module_stats(
+            root, m, excludes, glob_cache, mem_cache, disk_cache, next_disk_cache, use_cache)
+        if m.get("loc") != loc:
+            loc_mismatches.append({"scope": m["id"], "stored": m.get("loc"), "actual": loc})
         m["loc"] = loc
         m["contentHash"] = chash
+        thash = module_tests_hash(
+            root, m, glob_cache, mem_cache, disk_cache, next_disk_cache, use_cache)
+        if thash is None:
+            m.pop("testsHash", None)
+        else:
+            m["testsHash"] = thash
+        if test_evidence_stale(m):
+            test_stale.append(m["id"])
         # union for an accurate, non-double-counted repo total
-        for p, rp in iter_files(root, (m.get("paths") or []),
-                                list(excludes) + list(m.get("exclude", []))):
-            union_files[rp] = p
+        for rp in matched_rel:
+            union_files.add(rp)
             file_index.setdefault(rp, []).append(m["id"])
         if nfiles == 0:
             buckets["empty"].append(m["id"])
@@ -176,13 +370,19 @@ def main():
         else:
             buckets["fresh"].append(m["id"])
 
-    tracked_loc = 0
-    for rp, p in union_files.items():
-        try:
-            data = open(p, "rb").read()
-            tracked_loc += data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
-        except OSError as exc:
-            raise OSError("cannot read tracked source {}: {}".format(rp, exc)) from exc
+    by_id = {m.get("id"): m for m in state.get("modules", []) if m.get("id")}
+    contract_stale = [mid for mid, module in by_id.items()
+                      if dependency_evidence_stale(by_id, module)]
+
+    tracked_loc = sum(mem_cache[rp][0] for rp in union_files if rp in mem_cache)
+    if cache_path and use_cache and next_disk_cache != disk_cache:
+        _save_scan_cache(cache_path, next_disk_cache)
+
+    stored_tracked_loc = state.get("meta", {}).get("tracked_loc")
+    if stored_tracked_loc != tracked_loc:
+        loc_mismatches.append({
+            "scope": "meta.tracked_loc", "stored": stored_tracked_loc, "actual": tracked_loc,
+        })
 
     # git: what changed since the last codemap run (meta.rev)?
     since = state.get("meta", {}).get("rev")
@@ -220,7 +420,20 @@ def main():
     big_threshold = state.get("meta", {}).get("oversizedLoc", 2000)
     oversized = sorted(((m["loc"], m["id"]) for m in state.get("modules", [])
                         if (m.get("loc") or 0) >= big_threshold), reverse=True)
+    module_size = {
+        "warning_at": MODULE_LOC_WARNING,
+        "max_loc": MODULE_LOC_LIMIT,
+        "warnings": [],
+        "violations": [],
+    }
+    for module in state.get("modules", []):
+        loc = module["loc"]
+        if loc > MODULE_LOC_LIMIT:
+            module_size["violations"].append({"id": module["id"], "loc": loc})
+        elif loc >= MODULE_LOC_WARNING:
+            module_size["warnings"].append({"id": module["id"], "loc": loc})
     needs_loc = sum(m.get("loc") or 0 for m in state.get("modules", []) if m["id"] in set(needs))
+    extended_needs = list(dict.fromkeys(needs + test_stale + contract_stale))
     report = {
         "modules": len(state.get("modules", [])),
         "tracked_loc": tracked_loc,
@@ -228,8 +441,13 @@ def main():
         "needs_audit": needs,
         "needs_audit_count": len(needs),
         "needs_audit_loc": needs_loc,          # rough proxy for the next audit's token cost
+        "test_stale": test_stale,
+        "contract_stale": contract_stale,
+        "extended_needs_audit": extended_needs,
         "oversized": [mid for _, mid in oversized],   # split candidates (loc >= threshold)
-        "up_to_date": len(needs) == 0 and not buckets["empty"],
+        "module_size": module_size,
+        "loc_mismatches": loc_mismatches,
+        "up_to_date": not extended_needs and not buckets["empty"],
         "git": git_report,
         **buckets,
     }

@@ -10,14 +10,20 @@ use this module instead of re-implementing the rubric.
 import copy
 import hashlib
 import json
-import re
 
 
 STATE_SCHEMA_VERSION = 1
+MAX_STATE_SCHEMA_VERSION = 2
 SEMANTIC_CONTRACT_VERSION = 1
 RECEIPT_VERSION = 1
 
+SCORE_RUBRIC = "module-health-v1"
+SCORE_BASIS_FIELDS = ("rubric", "contentHash", "anchor", "evidence", "reason")
+
 VALID_GRADES = {"A", "B", "C", "D", "F"}
+VALID_COVERAGES = {"triage", "scenario-reviewed", "full-module-reviewed"}
+VALID_REVIEWER_MODES = {"independent", "single-reviewer"}
+VALID_CONFIDENCES = {"high", "medium", "low"}
 CANONICAL_DIMENSIONS = (
     "responsibility", "boundary", "contract", "dependency", "data_logic",
     "composition_state", "evolution", "safeguards",
@@ -33,18 +39,9 @@ def stable_json_hash(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
-DEFAULT_RUBRIC = (
-    ("A", 90), ("B", 75), ("C", 60), ("D", 40), ("F", 0)
-)
-
-
-def grade_for(score, rubric=None):
-    """Return the grade from the effective rubric's lower bounds."""
-    bounds = DEFAULT_RUBRIC if rubric is None else rubric
-    for grade, lower_bound in sorted(bounds, key=lambda item: item[1], reverse=True):
-        if score >= lower_bound:
-            return grade
-    return "F"
+def grade_for(score):
+    return ("A" if score >= 90 else "B" if score >= 75 else
+            "C" if score >= 60 else "D" if score >= 40 else "F")
 
 
 class ContractIssue:
@@ -75,10 +72,11 @@ def _issue(issues, code, path, message):
 
 
 class AuditSchemaRegistry:
-    """Current-schema writer plus a read-only v1 retained-state adapter."""
+    """Version-aware schema registry supporting v1 and v2 working/retained states."""
 
     current_version = STATE_SCHEMA_VERSION
-    supported_retained_versions = {1}
+    max_version = MAX_STATE_SCHEMA_VERSION
+    supported_retained_versions = {1, 2}
 
     def detect_schema(self, document):
         if not isinstance(document, dict):
@@ -90,28 +88,29 @@ class AuditSchemaRegistry:
                 "SCHEMA_INVALID", "schemaVersion", "schemaVersion must be a positive integer"))
         return version
 
-    def upgrade_working_state(self, document, to_version=STATE_SCHEMA_VERSION):
+    def upgrade_working_state(self, document, to_version=None):
         source_version = self.detect_schema(document)
-        if to_version != self.current_version:
-            raise AuditContractError(ContractIssue(
-                "SCHEMA_TARGET_UNSUPPORTED", "schemaVersion",
-                "unsupported target schemaVersion: {}".format(to_version)))
-        if source_version > self.current_version:
+        if source_version > self.max_version:
             raise AuditContractError(ContractIssue(
                 "SCHEMA_FUTURE_UNSUPPORTED", "schemaVersion",
                 "future schemaVersion {} is not supported".format(source_version)))
-        if source_version != self.current_version:
+        target_version = source_version if to_version is None else to_version
+        if target_version not in self.supported_retained_versions:
+            raise AuditContractError(ContractIssue(
+                "SCHEMA_TARGET_UNSUPPORTED", "schemaVersion",
+                "unsupported target schemaVersion: {}".format(target_version)))
+        if target_version < source_version:
             raise AuditContractError(ContractIssue(
                 "SCHEMA_MIGRATION_MISSING", "schemaVersion",
-                "no migration registered from {} to {}".format(
-                    source_version, self.current_version)))
+                "no downgrade migration registered from {} to {}".format(
+                    source_version, target_version)))
         upgraded = copy.deepcopy(document)
-        upgraded["schemaVersion"] = self.current_version
+        upgraded["schemaVersion"] = target_version
         return {
             "document": upgraded,
             "fromVersion": source_version,
-            "toVersion": self.current_version,
-            "changed": "schemaVersion" not in document,
+            "toVersion": target_version,
+            "changed": document.get("schemaVersion") != target_version,
             "compatibilityStatus": (
                 "legacy-v1-adapted" if "schemaVersion" not in document else "current-contract"
             ),
@@ -140,8 +139,6 @@ class AuditContract:
         if not isinstance(standard, dict):
             _issue(issues, "STANDARD_NOT_OBJECT", "$", "standard must be a JSON object")
             raise AuditContractError(issues)
-
-        self.rubric = self._parse_rubric(standard.get("rubric"), issues)
 
         tags = standard.get("tags")
         if not isinstance(tags, list) or not tags:
@@ -186,56 +183,50 @@ class AuditContract:
             "architectureDimensions": standard.get("architectureDimensions"),
             "architectureStatuses": standard.get("architectureStatuses"),
         }
+        self._semantic_standard = semantic_standard
         self.standard_fingerprint = stable_json_hash(standard)
-        self.contract_fingerprint = stable_json_hash({
+        self.contract_fingerprint = self._build_contract_fingerprint(STATE_SCHEMA_VERSION)
+
+    def _build_contract_fingerprint(self, schema_version=STATE_SCHEMA_VERSION):
+        invariants = [
+            "score-grade-match", "known-tags", "clean-exclusive",
+            "problem-tags-require-findings", "finding-evidence-required",
+            "audited-hash-matches-content", "canonical-four-lens-eight-dimension",
+        ]
+        if schema_version >= 2:
+            invariants.extend([
+                "finding-id-unique",
+                "review-meta-structured",
+                "triage-unscored",
+            ])
+        return stable_json_hash({
             "semanticContractVersion": SEMANTIC_CONTRACT_VERSION,
-            "stateSchemaVersion": STATE_SCHEMA_VERSION,
-            "semanticStandard": semantic_standard,
-            "invariants": [
-                "score-grade-match", "known-tags", "clean-exclusive",
-                "problem-tags-require-findings", "finding-evidence-required",
-                "audited-hash-matches-content", "canonical-four-lens-eight-dimension",
-            ],
+            "stateSchemaVersion": schema_version,
+            "semanticStandard": self._semantic_standard,
+            "invariants": invariants,
         })
 
+    def contract_fingerprint_for(self, schema_version=STATE_SCHEMA_VERSION):
+        if schema_version == STATE_SCHEMA_VERSION:
+            return self.contract_fingerprint
+        return self._build_contract_fingerprint(schema_version)
+
     @staticmethod
-    def _parse_rubric(raw, issues):
-        if not isinstance(raw, list) or not raw:
-            _issue(issues, "STANDARD_RUBRIC_INVALID", "rubric",
-                   "standard rubric must be a non-empty array")
-            return list(DEFAULT_RUBRIC)
-        bounds = []
-        grades = set()
-        for index, item in enumerate(raw):
-            path = "rubric[{}]".format(index)
-            if not isinstance(item, dict):
-                _issue(issues, "STANDARD_RUBRIC_ENTRY_INVALID", path,
-                       "rubric entries must be objects")
+    def effective_state_schema(state):
+        if not isinstance(state, dict):
+            return STATE_SCHEMA_VERSION
+        explicit = state.get("schemaVersion")
+        if explicit == 2:
+            return 2
+        for mod in state.get("modules") or []:
+            if not isinstance(mod, dict):
                 continue
-            grade = item.get("grade")
-            if not isinstance(grade, str) or grade.strip().upper() not in VALID_GRADES:
-                _issue(issues, "STANDARD_RUBRIC_GRADE_INVALID", path,
-                       "rubric grade must be A, B, C, D or F")
-                continue
-            grade = grade.strip().upper()
-            lower = None
-            match = re.match(r"\s*(-?\d+)", str(item.get("range", "")))
-            if match:
-                lower = int(match.group(1))
-            if lower is None or not 0 <= lower <= 100:
-                _issue(issues, "STANDARD_RUBRIC_RANGE_INVALID", path,
-                       "rubric range must start with a score from 0 to 100")
-                continue
-            if grade in grades:
-                _issue(issues, "STANDARD_RUBRIC_DUPLICATE", path,
-                       "duplicate rubric grade: " + grade)
-                continue
-            grades.add(grade)
-            bounds.append((grade, lower))
-        if grades != VALID_GRADES:
-            _issue(issues, "STANDARD_RUBRIC_INCOMPLETE", "rubric",
-                   "standard rubric must define exactly A, B, C, D and F")
-        return bounds or list(DEFAULT_RUBRIC)
+            if "reviewMeta" in mod:
+                return 2
+            for f in mod.get("findings") or []:
+                if isinstance(f, dict) and ("id" in f or "since" in f):
+                    return 2
+        return STATE_SCHEMA_VERSION
 
     @classmethod
     def from_path(cls, path):
@@ -267,10 +258,10 @@ class AuditContract:
         if grade not in VALID_GRADES:
             _issue(issues, "AUDIT_GRADE_INVALID", "grade",
                    "grade must be one of A, B, C, D, F")
-        elif score is not None and 0 <= score <= 100 and grade != grade_for(score, self.rubric):
+        elif score is not None and 0 <= score <= 100 and grade != grade_for(score):
             _issue(issues, "AUDIT_GRADE_MISMATCH", "grade",
                    "grade {} doesn't match score {} (rubric grade is {})".format(
-                       grade, score, grade_for(score, self.rubric)))
+                       grade, score, grade_for(score)))
 
         raw_tags = result.get("tags")
         tags = ["clean"] if raw_tags in (None, []) else raw_tags
@@ -294,6 +285,7 @@ class AuditContract:
 
         raw_findings = result.get("findings") or []
         findings = []
+        seen_finding_ids = set()
         if not isinstance(raw_findings, list):
             _issue(issues, "AUDIT_FINDINGS_TYPE", "findings",
                    "findings must be an array")
@@ -315,14 +307,105 @@ class AuditContract:
             if not loc or not text:
                 _issue(issues, "AUDIT_FINDING_EVIDENCE", path,
                        "every finding needs non-empty loc and text")
+            fid = finding.get("id")
+            norm_fid = None
+            if fid is not None:
+                if not isinstance(fid, str) or not fid.strip():
+                    _issue(issues, "AUDIT_FINDING_ID_INVALID", path + ".id",
+                           "finding id must be a non-empty string when provided")
+                else:
+                    norm_fid = fid.strip()
+                    if norm_fid in seen_finding_ids:
+                        _issue(issues, "AUDIT_FINDING_ID_DUPLICATE", path + ".id",
+                               "duplicate finding id in module: " + norm_fid)
+                    seen_finding_ids.add(norm_fid)
+            since = finding.get("since")
+            norm_since = None
+            if since is not None:
+                if not isinstance(since, str) or not since.strip():
+                    _issue(issues, "AUDIT_FINDING_SINCE_INVALID", path + ".since",
+                           "finding since must be a non-empty version string when provided")
+                else:
+                    norm_since = since.strip()
             if sev in self.severities and loc and text:
-                findings.append({"sev": sev, "loc": loc, "text": text})
+                item = {"sev": sev, "loc": loc, "text": text}
+                if norm_fid:
+                    item["id"] = norm_fid
+                if norm_since:
+                    item["since"] = norm_since
+                findings.append(item)
         if problem_tags and not findings:
             _issue(issues, "AUDIT_PROBLEM_WITHOUT_FINDING", "findings",
                    "a module with problem tags must include file:line evidence")
+
+        norm_meta = None
+        if "reviewMeta" in result and result["reviewMeta"] is not None:
+            rm = result["reviewMeta"]
+            if not isinstance(rm, dict):
+                _issue(issues, "AUDIT_REVIEW_META_TYPE", "reviewMeta",
+                       "reviewMeta must be a JSON object")
+            else:
+                norm_meta = {}
+                cov = rm.get("coverage")
+                if cov is not None:
+                    if not isinstance(cov, str) or cov.strip() not in VALID_COVERAGES:
+                        _issue(issues, "AUDIT_COVERAGE_INVALID", "reviewMeta.coverage",
+                               "coverage must be triage, scenario-reviewed, or full-module-reviewed")
+                    else:
+                        norm_meta["coverage"] = cov.strip()
+                        if norm_meta["coverage"] == "triage" and score is not None:
+                            _issue(issues, "AUDIT_TRIAGE_SCORED", "reviewMeta.coverage",
+                                   "triage coverage cannot carry a numeric module score")
+                rmode = rm.get("reviewerMode")
+                if rmode is not None:
+                    if not isinstance(rmode, str) or rmode.strip() not in VALID_REVIEWER_MODES:
+                        _issue(issues, "AUDIT_REVIEWER_MODE_INVALID", "reviewMeta.reviewerMode",
+                               "reviewerMode must be independent or single-reviewer")
+                    else:
+                        norm_meta["reviewerMode"] = rmode.strip()
+                conf = rm.get("confidence")
+                if conf is not None:
+                    if not isinstance(conf, str) or conf.strip().lower() not in VALID_CONFIDENCES:
+                        _issue(issues, "AUDIT_CONFIDENCE_INVALID", "reviewMeta.confidence",
+                               "confidence must be high, medium, or low")
+                    else:
+                        norm_meta["confidence"] = conf.strip().lower()
+                deps_on = rm.get("dependsOn")
+                if deps_on is not None:
+                    if not isinstance(deps_on, list) or any(
+                            not isinstance(d, str) or not d.strip() for d in deps_on):
+                        _issue(issues, "AUDIT_DEPENDS_ON_INVALID", "reviewMeta.dependsOn",
+                               "dependsOn must be an array of non-empty contract strings")
+                    else:
+                        norm_meta["dependsOn"] = [d.strip() for d in deps_on]
+                basis = rm.get("scoreBasis")
+                if basis is not None:
+                    optional = ("repairToken", "sourceFingerprint", "regression")
+                    keys = SCORE_BASIS_FIELDS + optional
+                    if (not isinstance(basis, dict) or set(basis) - set(keys)
+                            or any(not isinstance(basis.get(k), str) or not basis[k].strip()
+                                   for k in keys if k in basis or k in SCORE_BASIS_FIELDS)
+                            or basis.get("rubric") != SCORE_RUBRIC or score is None
+                            or (any(k in basis for k in optional)
+                                and not all(k in basis for k in optional))):
+                        _issue(issues, "AUDIT_SCORE_BASIS_INVALID", "reviewMeta.scoreBasis",
+                               "scoring requires rubric, current hash, anchor, evidence and reason")
+                    else:
+                        norm_meta["scoreBasis"] = {k: value.strip() for k, value in basis.items()}
+                notes = rm.get("notes")
+                if notes is not None:
+                    if not isinstance(notes, str):
+                        _issue(issues, "AUDIT_NOTES_INVALID", "reviewMeta.notes",
+                               "notes must be a string")
+                    elif notes.strip():
+                        norm_meta["notes"] = notes.strip()
+
         if issues:
             raise AuditContractError(issues)
-        return {"score": score, "grade": grade, "tags": list(tags), "findings": findings}
+        out = {"score": score, "grade": grade, "tags": list(tags), "findings": findings}
+        if norm_meta is not None:
+            out["reviewMeta"] = norm_meta
+        return out
 
     def validate_module_result(self, module, path="module", require_audit=True,
                                require_fresh_hash=True):
@@ -344,8 +427,15 @@ class AuditContract:
                    "missing audit fields: " + ", ".join(missing))
         else:
             try:
-                self.normalize_audit_result({key: module.get(key) for key in (
-                    "score", "grade", "tags", "findings")})
+                payload = {key: module.get(key) for key in (
+                    "score", "grade", "tags", "findings")}
+                if "reviewMeta" in module:
+                    payload["reviewMeta"] = module.get("reviewMeta")
+                self.normalize_audit_result(payload)
+                basis = (module.get("reviewMeta") or {}).get("scoreBasis")
+                if basis and basis["contentHash"] != module.get("auditedHash"):
+                    _issue(issues, "AUDIT_SCORE_BASIS_STALE", path + ".reviewMeta.scoreBasis",
+                           "evidence must match the audited module fingerprint")
             except AuditContractError as exc:
                 for issue in exc.issues:
                     _issue(issues, issue.code, path + "." + issue.path, issue.message)
@@ -491,10 +581,12 @@ class AuditContract:
             raise AuditContractError(issues)
 
     def canonicalize_state(self, state):
+        eff_schema = self.effective_state_schema(state)
         canonical = copy.deepcopy(state)
         canonical.pop("auditVersion", None)
         canonical.pop("auditDelta", None)
         canonical.pop("semanticValidation", None)
+        canonical.pop("maintenanceLedger", None)
         meta = canonical.get("meta")
         if isinstance(meta, dict):
             for key in ("generatedAt", "locLine"):
@@ -505,7 +597,7 @@ class AuditContract:
         for dimension in canonical.get("architectureDimensions") or []:
             if isinstance(dimension, dict):
                 dimension.pop("verifiedAt", None)
-        canonical["schemaVersion"] = STATE_SCHEMA_VERSION
+        canonical["schemaVersion"] = eff_schema
         return canonical
 
     def state_fingerprint(self, state):
@@ -528,15 +620,16 @@ class AuditContract:
     def build_preflight_receipt(self, state, source_fingerprint, gates, scope,
                                 baseline, mode, project_type, created_at):
         self.validate_publishable_state(state)
+        eff_schema = self.effective_state_schema(state)
         normalized_gates = self.normalize_gates(gates)
         normalized_scope = sorted(set(str(item) for item in (scope or [])))
         receipt = {
             "receiptVersion": RECEIPT_VERSION,
             "semanticContractVersion": SEMANTIC_CONTRACT_VERSION,
-            "stateSchemaVersion": STATE_SCHEMA_VERSION,
+            "stateSchemaVersion": eff_schema,
             "compatibilityStatus": "current-contract",
             "semanticValid": True,
-            "contractFingerprint": self.contract_fingerprint,
+            "contractFingerprint": self.contract_fingerprint_for(eff_schema),
             "standardFingerprint": self.standard_fingerprint,
             "stateFingerprint": self.state_fingerprint(state),
             "sourceFingerprint": str(source_fingerprint),

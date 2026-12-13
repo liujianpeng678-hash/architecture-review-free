@@ -47,15 +47,41 @@ def fail(msg):
 
 
 def main():
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", required=True)
-    ap.add_argument("--id", required=True, help="module id to update")
-    ap.add_argument("--json", help="audit result as an inline JSON string")
-    ap.add_argument("--json-file", help="audit result JSON file")
+    ap.add_argument("--id", help="single module id to update (mutually exclusive with --batch-*)")
+    ap.add_argument("--json", help="single audit result as an inline JSON string")
+    ap.add_argument("--json-file", help="single audit result JSON file")
+    ap.add_argument("--batch-file", help="atomic batch JSON file (modules + optional synthesis fields)")
+    ap.add_argument("--batch-json", help="atomic batch payload as an inline JSON string")
     ap.add_argument("--rev", default="", help="git rev being audited (optional)")
     args = ap.parse_args()
 
+    batch_mode = bool(args.batch_file or args.batch_json)
+    if batch_mode and (args.id or args.json or args.json_file):
+        fail("cannot combine --batch-file/--batch-json with --id/--json/--json-file")
+    if not batch_mode and not args.id:
+        fail("either --id or --batch-file/--batch-json is required")
+
     try:
+        contract = AuditContract.from_path(effective_standard_path(args.state))
+        repo = AuditStateRepository(args.state, contract)
+        if batch_mode:
+            if args.batch_file:
+                with open(args.batch_file, encoding="utf-8") as handle:
+                    payload = json.load(handle)
+            else:
+                payload = json.loads(args.batch_json)
+            receipt = repo.apply_batch_results(payload, revision=args.rev)
+            print("applied batch: {} modules (themes={} dims={} lenses={})".format(
+                receipt["appliedCount"], receipt["updatedThemes"],
+                receipt["updatedDimensions"], receipt["updatedLenses"]))
+            return
+
         if args.json_file:
             with open(args.json_file, encoding="utf-8") as handle:
                 result = json.load(handle)
@@ -63,9 +89,7 @@ def main():
             result = json.loads(args.json)
         else:
             result = json.load(sys.stdin)
-        contract = AuditContract.from_path(effective_standard_path(args.state))
-        receipt = AuditStateRepository(args.state, contract).apply_module_result(
-            args.id, result, revision=args.rev)
+        receipt = repo.apply_module_result(args.id, result, revision=args.rev)
     except (OSError, UnicodeError, ValueError) as exc:
         if isinstance(exc, AuditContractError):
             fail(format_contract_error(exc))

@@ -21,33 +21,12 @@ Examples:
 Filters combine with AND. --tag may be repeated (ANY by default, --match-all for AND).
 Stdlib only.
 """
-import argparse, json, os, sys
+import argparse, json, sys
 
-from audit_contract import AuditContract, AuditContractError
+from audit_state import dependency_evidence_stale, test_evidence_stale
 
 # include a module if its score is strictly below this bound (grade and worse).
-def effective_standard_path(state_path):
-    project = os.path.join(os.path.dirname(os.path.abspath(state_path)), "standard.json")
-    if os.path.isfile(project):
-        return project
-    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "reference", "standard.json"))
-
-
-def load_contract(state_path):
-    try:
-        return AuditContract.from_path(effective_standard_path(state_path))
-    except (OSError, UnicodeError, ValueError, AuditContractError) as exc:
-        raise SystemExit("query: ERROR - cannot load effective standard: {}".format(exc))
-
-
-def grade_bounds(contract):
-    ordered = sorted(contract.rubric, key=lambda item: item[1], reverse=True)
-    # Each grade uses the previous grade's lower bound as its exclusive upper
-    # bound, so the lowest grade is selectable too.
-    bounds = {}
-    for index, (grade, _) in enumerate(ordered):
-        bounds[grade] = 101 if index == 0 else ordered[index - 1][1]
-    return bounds
+GRADE_BOUND = {"A": 101, "B": 90, "C": 75, "D": 60, "F": 40}
 
 
 def main():
@@ -57,7 +36,7 @@ def main():
         pass
     ap = argparse.ArgumentParser(description="filter modules.json for agents")
     ap.add_argument("--state", required=True)
-    ap.add_argument("--max-grade", choices=["A", "B", "C", "D", "F"],
+    ap.add_argument("--max-grade", choices=list(GRADE_BOUND),
                     help="include this grade AND worse (e.g. C → C,D,F)")
     ap.add_argument("--min-score", type=int)
     ap.add_argument("--max-score", type=int)
@@ -70,19 +49,25 @@ def main():
     ap.add_argument("--coupling", choices=["low", "med", "high", "core"])
     ap.add_argument("--needs-audit", action="store_true",
                     help="stale (contentHash != auditedHash) or never scored")
+    ap.add_argument("--test-stale", action="store_true",
+                    help="testsHash differs from auditedTestsHash (safeguard changed)")
+    ap.add_argument("--contract-stale", action="store_true",
+                    help="upstream dependency contentHash changed since this module was audited")
+    ap.add_argument("--include-indirect-stale", action="store_true",
+                    help="when used with --needs-audit, also include test_stale and contract_stale modules")
+    ap.add_argument("--finding-id", help="has a finding matching this stable finding.id")
     ap.add_argument("--sort", choices=["score", "loc", "label", "band"], default="score")
     ap.add_argument("--desc", action="store_true", help="sort descending")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--format", choices=["table", "ids", "paths", "findings", "json", "count"],
                     default="table")
     args = ap.parse_args()
-    contract = load_contract(args.state)
-    grade_bound = grade_bounds(contract)
 
     state = json.load(open(args.state, encoding="utf-8"))
     mods = state.get("modules", [])
+    by_id = {m.get("id"): m for m in mods if isinstance(m, dict) and m.get("id")}
 
-    bound = grade_bound[args.max_grade] if args.max_grade else None
+    bound = GRADE_BOUND[args.max_grade] if args.max_grade else None
     tags = set(args.tag)
 
     def keep(m):
@@ -101,13 +86,21 @@ def main():
                 return False
         if args.sev and not any(f.get("sev") == args.sev for f in (m.get("findings") or [])):
             return False
+        if args.finding_id and not any(f.get("id") == args.finding_id for f in (m.get("findings") or [])):
+            return False
         if args.band and m.get("band") != args.band:
             return False
         if args.coupling and m.get("coupling") != args.coupling:
             return False
+        if args.test_stale and not test_evidence_stale(m):
+            return False
+        if args.contract_stale and not dependency_evidence_stale(by_id, m):
+            return False
         if args.needs_audit:
             stale = (m.get("score") is None or not m.get("auditedHash")
                      or m.get("auditedHash") != m.get("contentHash"))
+            if args.include_indirect_stale:
+                stale = stale or test_evidence_stale(m) or dependency_evidence_stale(by_id, m)
             if not stale:
                 return False
         return True
@@ -135,7 +128,8 @@ def main():
     elif args.format == "findings":
         for m in sel:
             for f in (m.get("findings") or []):
-                print(f"{m['id']}\t{f.get('sev')}\t{f.get('loc','')}\t{f.get('text','')}")
+                fid = f.get("id", "-")
+                print(f"{m['id']}\t{fid}\t{f.get('sev')}\t{f.get('loc','')}\t{f.get('text','')}")
     elif args.format == "json":
         print(json.dumps(sel, ensure_ascii=False, indent=1))
     else:  # table

@@ -1,115 +1,66 @@
 ---
 name: architecture-review-report-only
-description: >-
-  当前免费版副本：Review a codebase's architecture with deterministic scanning, independent
-  per-module quality scores, evidence-backed findings, and a retained Markdown
-  audit history. Use for 架构审查, coupling analysis, code-quality scores,
-  staleness checks, or incremental refreshes. This
-  copy is the explicit free user-facing edition and provides the Chinese report
-  dashboard plus the free module-map projection.
-  Do not invoke it for standalone single-module repairs or merely because ordinary
-  website or game files changed.
+description: "生成并维护代码库模块架构图与质量评分（耦合/坏味道/依赖）。支持经授权逐根因修复中高风险、复评与留版。仅架构审查、里程碑或高风险边界核查触发。"
 ---
 
-# 架构审查 Skill — 免费开源版
+# 架构审查 Skill（Architecture Review）
 
-> **版本定位：免费开源版。** 面向用户提供中文结论仪表盘与免费模块图；
-> 不提供方案选择、本机 AI 桥接、规划执行或修复进度。默认架构审计入口是
-> `architecture-review-plus`；它提供独立的 Plus 修复能力。
+围绕真实维护场景（改动成本、故障隔离与恢复能力）评估代码库，维护三项同源产物与不可变审计版本链：
 
-This free, report-focused edition preserves the architecture audit contract and
-immutable version lifecycle while producing a Chinese dashboard and module map.
-It contains no source-repair entry point.
+1. **`.codemap/modules.json`**：唯一可变事实源（功能模块划分、路径、依赖、LoC、内容哈希、评分、坏味道与八维度结论）。
+2. **`.codemap/codemap.html`**：核心架构、重要问题、解决方案。专业模式直达原模块图。完整留版后从 `.codemap/audit-site.html` 切换各次报告。
+3. **`.codemap/codemap.md`**：配套专业证据与汇总，默认中文，`meta.lang="en"` 输出英文。
 
-## Outputs
+**每次正式审查与复评必读** [三段报告生成协议](reference/READER.md)。先提交原审计，再运行 `reader.py`，实际读取并运用目标与规划技能，核对全量拆卸关系、优先问题和所有未解决项的方案，按协议提交后渲染。复制和勾选均不授权修复。
 
-`<project>/.codemap/modules.json` is the mutable source of truth. Each functional
-module records paths, dependencies, coupling, LoC, content hash, score, grade,
-tags, and evidence-backed findings. The generated report is
-`<project>/.codemap/codemap.md` by default. Retained versions live under
-`<project>/.codemap/versions/audit-vNNNN/` and contain the state, report,
-standard, source snapshot, delta, manifest, and semantic receipt.
+HTML 与 MD 一律由 `render.py` 从 `modules.json` 重新生成，禁止手改。审查后核对中高风险的明确授权。按高风险优先逐根因冻结、修复、复评、验收并即时留版。详见 [授权治理流程](reference/WORKFLOW.md#授权范围内逐根因治理)。
 
-## When To Use
+## 触发边界
 
-`software-engineering` remains the generic engineering entrypoint. Enter this
-skill only for an explicit architecture review, an app/website/game milestone or
-release review, a coupling/maintainability request, or a high-impact boundary
-that focused verification cannot safely cover. Ordinary prototypes, small
-features, and localized fixes stay outside this skill.
+- **何时触发**：① 用户明确要求架构审查、模块图、耦合/质量评分或新鲜度核查；② 到达里程碑或发布前验收；③ 公共契约/核心、数据归属、持久化迁移、权限、引擎/框架大版本或构建发布链发生高风险边界变更，局部检查不足以安全覆盖。
+- **何时不触发**：日常原型迭代、局部修错、小功能开发、纯讨论或无实际代码增量（走对应技术栈的构建、冒烟与受影响回归检查，并可用 0.1s 确定性 `scripts/guard.py` 做日常边界与容量防破窗，旧审计允许暂留过期直至下次触发）。
 
-单模块修复不触发本 Skill，且本 Skill 不调用规划器、执行器或任何本机 Agent。
+## 八条硬性约束
 
-`client/plus_client.py` 是独立的可选 Plus 连接器，不属于免费审计流程；它不会上传源码，
-也不会携带 Plus Skill、方案算法或服务端密钥。
+1. **证据支撑与审查身份**：每个计分模块须有独立代码证据；获准且可用时优先独立子代理（`independent`），否则如实标明 `single-reviewer`（同审查者顺序多轮不视为独立）。粗筛（`triage`）不打分，严禁跨模块抄分数。
+2. **确定性脚本边界**：行数统计、哈希、契约校验、渲染与留版一律调用 `scripts/*.py`（跨端统一用 `python`，禁用本机无效别名 `python3`）。
+3. **受控原子写入**：仅允许手改模块结构字段（`id/label/band/path/paths/deps/coupling/desc/excludes`）；审计结果与维度结论须经 `apply_audit.py`（支持 `--id` 单条或 `--batch-file` 批量原子提交），行数与哈希须在每次渲染/发布前经 `scan.py --write` 刷新。
+4. **功能模块与规模上限**：按职责能力（而非单文件）划分模块，单模块源码 `4,000` 行提示、`4,800` 行日常护栏预警、`> 5,000` 行阻断留版并须按职责拆分（静态资源计入 `contentHash` 以触发过期，但不计入源码行数）。
+5. **风险相称验收**：`fix` 仅在用户明确授权下执行；契约、状态归属、持久化、权限、发布恢复等高风险修复须独立验收，未完成前保持草稿（`pending`），严禁削弱测试换绿灯。每版须[实跑取证、复审并登记已发汇报](reference/REPAIR_PROOF.md)，方可领取下一项。整轮授权修复须通过 `repair_gate.py check` 才能结案。
+6. **网站与游戏触发留版**：首次留版须为完整审查（禁止 `structure-only`），后续触发审查纳入累积漂移与受影响消费者并发布不可变 `versions/audit-vNNNN/`；无实质变化返回 `NO_DELTA`，`.codemap/**` 永不自我触发。
+7. **专业评估不掩盖未知**：`architectureDimensions` 固定八项专业维度，`architectureLenses` 仅作四路汇总；`warning/risk` 必附当前证据，缺证据标 `unknown`（`score: null`），禁止按问题条数折算维度分。
+8. **双层校验与 Schema v2 兼容**：`apply_audit.py` 与 `version.py publish/verify` 共用 `AuditContract`；支持结构化 `reviewMeta`、`finding.id` 跨版老化追踪、`testsHash` 与上游契约失效传导（旧 v1 历史链与无回执快照保持只读 100% 兼容）。交付前 `version.py verify` 须同时通过 `integrityValid` 与 `semanticValid`。
 
-For a triggered website/game review:
+## 核心脚本速查（`SKILL_DIR` 为本技能目录）
 
-1. Run `scripts/version.py status --root <project>`.
-2. Run a full `init` workflow when there is no prior state/version; otherwise
-   refresh changed modules and affected consumers.
-3. Run `scripts/maintainability_gate.py` after every scored audit.
-4. Publish an immutable version and run `scripts/version.py verify --root <project>`.
-5. Open the post-audit dashboard with `scripts/version.py publish --open-dashboard` (or run
-   `scripts/dashboard.py --open` after an existing audit).
-6. Open the generated Chinese dashboard or module map for the user.
+```bash
+# 0. 日常改码 0.1s 架构边界与 4800 行容量护栏（0 Token，可由 code-execution 自动调用）
+python SKILL_DIR/scripts/guard.py --root <proj> --if-present [--files <changed...>]
 
-Read [reference/VERSIONING.md](reference/VERSIONING.md) for retention and drift
-rules. A no-delta review does not allocate a version.
+# 1. 检查保留版本漂移、缓存状态与跨版老化账本（--no-cache 可强制全读）
+python SKILL_DIR/scripts/version.py status --root <proj>
+python SKILL_DIR/scripts/scan.py --root <proj> --state <state> [--write] [--stamp-rev]
 
-## Workflow Rules
+# 2. 低上下文定向筛选模块或问题（含 --include-indirect-stale 捕获测试/契约失效）
+python SKILL_DIR/scripts/query.py --state <state> --needs-audit --include-indirect-stale --format ids
+python SKILL_DIR/scripts/query.py --state <state> --max-grade C --format paths
 
-- Read [reference/STANDARDS.md](reference/STANDARDS.md) and
-  [reference/DATA_MODEL.md](reference/DATA_MODEL.md) before scoring.
-- Every module score comes from an independent audit result against the fixed
-  rubric. Never batch-copy scores or grade inline in the main thread.
-- Scripts are deterministic. `scan.py` owns LoC, hashes, and freshness;
-  `apply_audit.py` owns audit facts; `render.py` only projects state to Markdown.
-- Hand-edit only decomposition fields in `modules.json`; audit facts enter via
-  `apply_audit.py` and its semantic contract.
-- Treat missing evidence as unknown or failure. Never weaken the rubric, hide a
-  finding, or claim project-wide maintainability from a scoped pass.
-- `.codemap/` is excluded from the audited source set. Do not delete or rewrite
-  retained versions.
+# 3. 原子提交批量/单条审计结果（支持 reviewMeta 与稳定 finding.id），随后重渲染 HTML 与 MD
+python SKILL_DIR/scripts/apply_audit.py --state <state> --batch-file <audits.json> [--rev <head>]
+python SKILL_DIR/scripts/reader.py --state <state>
+python SKILL_DIR/scripts/apply_audit.py --state <state> --batch-file <packet.json>
+python SKILL_DIR/scripts/render.py --state <state> --template SKILL_DIR/assets/template.html --out-html <html> --out-md <md>
 
-## Commands
-
-All scripts use Python 3 stdlib only. `SKILL_DIR` is this skill directory.
-
-```text
-python SKILL_DIR/scripts/scan.py --root <project> --state <state> --write
-python SKILL_DIR/scripts/query.py --state <state> --max-grade C --format ids
-python SKILL_DIR/scripts/apply_audit.py --state <state> --id <id> --json '<result>'
-python SKILL_DIR/scripts/render.py --state <state> --out-md <report>
-python SKILL_DIR/scripts/version.py status --root <project>
-python SKILL_DIR/scripts/version.py publish --root <project>
-python SKILL_DIR/scripts/version.py publish --root <project> --open-dashboard
-python SKILL_DIR/scripts/version.py verify --root <project>
-python SKILL_DIR/scripts/version.py rollback --root <project> --to audit-vNNNN --reason "..."
+# 4. 发布不可变审计版本并执行完整性 + 语义双层校验
+python SKILL_DIR/scripts/version.py publish --root <proj> --mode full|incremental|expanded_incremental --expected-baseline <ver|none>
+python SKILL_DIR/scripts/version.py verify --root <proj>
 ```
 
-`dashboard.py` creates static Chinese pages: `audit-dashboard.html` shows the
-overall score and three largest current problems; `codemap.html` provides module
-search, filters, details and dependency highlighting, with a return link to the
-dashboard. The pages contain no repair plans, network endpoint, bridge request,
-progress window or floating ball. Publishing and rollback update only audit
-artifacts and metadata.
+## 按需加载参考（`reference/`）
 
-## Targeted Queries
-
-Use `query.py` instead of loading a large state file just to choose work:
-
-```text
-python SKILL_DIR/scripts/query.py --state <state> --max-grade D --format paths
-python SKILL_DIR/scripts/query.py --state <state> --tag glue --format findings
-python SKILL_DIR/scripts/query.py --state <state> --needs-audit --format ids
-```
-
-Filters combine with AND semantics. Supported formats are `ids`, `paths`,
-`findings`, `table`, `json`, and `count`.
-
-## Boundaries
-
-Use `architecture-review-plus` for the default architecture audit and optional repair
-workflow. This free copy is only selected explicitly when a read-only dashboard and
-module-map workflow is wanted.
+- **审查与修复前必读**：[reference/MAINTAINABILITY.md](reference/MAINTAINABILITY.md)（维护场景选定、覆盖度声明、五要素问题证据与修复验收协议）。
+- **打分细则与子代理模板**：[reference/STANDARDS.md](reference/STANDARDS.md) 与 `reference/standard.json`（评分档位、坏味道分类、八维度判据及标准子代理 Prompt；存在 `<proj>/.codemap/standard.json` 时优先采用项目标签集）。
+- **六大子命令全流程规程**：[reference/WORKFLOW.md](reference/WORKFLOW.md)（`init / check / update / version / test / fix` 逐步规程、`query.py` 过滤器、能力降级与混合工程 `sourceSnapshotExcludes`）。
+- **状态结构与版本规则**：[reference/DATA_MODEL.md](reference/DATA_MODEL.md)（字段归属与 LoC 核验）、[reference/VERSIONING.md](reference/VERSIONING.md)（网站/游戏专项检查、快照与回滚）。
+- **跨文件调用图检索**：项目已建 CodeGraph 索引且需跨文件定位时读 [reference/CODEGRAPH.md](reference/CODEGRAPH.md)，候选边须核对作用域。
+- **系统性架构降熵治理**：获准对代码库开展系统性规范化归一、解耦、删旧与防回归治理时，必读 [reference/ENTROPY_GOVERNANCE.md](reference/ENTROPY_GOVERNANCE.md)（七大工程属性、Deletion Test、单批闭环与游戏/网站隐性契约红线）。
