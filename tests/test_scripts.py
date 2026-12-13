@@ -44,7 +44,7 @@ def complete_architecture(module_id="m_a"):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.d = tempfile.mkdtemp()
+        self.d = os.path.realpath(tempfile.mkdtemp())
         self.state = os.path.join(self.d, "modules.json")
 
     def tearDown(self):
