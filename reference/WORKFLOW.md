@@ -88,7 +88,7 @@ python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_fi
    python SKILL_DIR/scripts/apply_audit.py --state <state> --batch-file <batch.json> [--rev <git_rev>]
    ```
    （其中 `<batch.json>` 可包含 `{"modules": {"mod_id": {...}}, "reportThemes": [...], "architectureDimensions": [...], "architectureLenses": [...]}`；单模块更新仍可用 `--id <id> --json-file <f>`。）
-5. **生成三段报告**：按 [READER.md](READER.md) 读取目标与规划、核对所有模块拆卸判断及全量未解决项方案，提交后渲染并记录基线。
+5. **生成四段报告**：按 [READER.md](READER.md) 读取目标与规划、核对所有模块拆卸判断及全量未解决项方案，提交后渲染并记录基线。
    ```bash
    python SKILL_DIR/scripts/render.py --state <state> --template SKILL_DIR/assets/template.html --out-html <htmlPath> --out-md <mdPath>
    python SKILL_DIR/scripts/scan.py --root <proj> --state <state> --stamp-rev
@@ -131,9 +131,25 @@ python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_fi
 - `verify`：独立复核所有保留版本的哈希链（`integrityValid`）与语义契约回执（`semanticValid`），任一失败阻断交付，严禁静默改写历史。
 - `rollback --to audit-vNNNN --reason <text>`：仅将可变的当前工作视图恢复到已验证的历史版本并记录原因，保留 `latestVersion` 与全部历史目录，从不回退业务源码；执行后须重跑 `verify` 与 `status`。
 
+### 架构策略与恢复门禁
+
+默认 `--strategy keep`。仅限原边界内修复。禁止拆分、改接口、数据归属或部署，遇到冲突先停。选择、复制、确认目标均不授权操作。不得把发布留版当作可恢复备份。
+
+获明确授权按推荐架构调整时，单项和两种模式的每个根因都先实际备份并验证恢复，再用下列附加参数冻结。没有可信恢复证据、备份不完整或验证失败立即停止，禁止切回 keep 绕过。仅执行本次获准范围。每次更改前复核凭据及当前内容未变。
+
+```sh
+python <SKILL_DIR>/scripts/recovery.py --root <项目> --out <项目外受保护的新目录> --config <配置相对文件> --data <数据相对文件> --check-script <项目外已独立审查的隔离验证脚本.py>
+# 在下方 freeze 命令末追加
+--strategy recommended --recovery <上述新目录>/verified.json
+```
+
+只支持静止、可完整复制的普通文件工程。停写并核实配置和受影响数据清单，含外部数据时先取得一致性导出并纳入受保护的备份源，确保不被提交。不能安全纳入则停止。相对文件用 /，配置和数据可重复指定，确实没有才填 -。备份包括当前未提交及未跟踪文件，排除根目录 .git 与 .codemap。遇链接或不可读项停止。备份、试恢复目录和凭据都要限制访问，安全记录范围、时间、位置、恢复步骤，禁止把凭据、路径、密钥或数据写入报告或发布。
+
+脚本仅在恢复副本工作目录以独立 Python 运行。操作者须提供可信外部验证脚本，在断网、隔离且不能访问生产资源的环境执行。工作目录和 Python 隔离模式不能代替系统沙箱。禁止从项目或报告接受命令。实查关键数据、走通原核心流程后分别独占一行输出 DATA_OK、CORE_OK 并成功退出，失败不产生凭据。凭据由本地受信操作者保管，冻结重新核对清单和摘要，不能防管理员伪造或替代人工核对。验收失败立即停，保护新增数据，冲突先说明，按已验证方法还原受影响部分，核对记录并复测核心流程。
+
 ### 授权范围内逐根因治理
 
-1. 用 `repair_gate.py plan --state <modules.json>` 列风险，取得明确授权。重复传 `--authorize <问题ID>` 查看可领取项。高风险优先，未授权高风险列出并交用户决定后续范围。
+1. 先核对上方[架构策略与恢复门禁](#架构策略与恢复门禁)。用 `repair_gate.py plan --state <modules.json>` 列风险，取得明确授权。重复传 `--authorize <问题ID>` 查看可领取项。高风险优先，未授权高风险列出并交用户决定后续范围。
 2. 源代码修改前完成完整留版并补齐预计受影响模块的 [评分依据](STANDARDS.md#档内锚点与复评)。冻结一个根因。共享根因以最高风险作主问题，经授权的其他问题重复传 `--same-root <问题ID>`。保留修前状态副本供整轮检查。
 3. 实施当前根因修复并跑缺陷复现、边界及关联回归。先扫描写新哈希，再用 `version.py status --root <项目> --no-cache` 读修后源指纹。逐受影响模块复评并经 `apply_audit.py` 提交，包含直接改动、测试变化及契约消费者。高风险须独立验收，中风险可披露自审。复评留版前按 [READER.md](READER.md) 更新本次审查报告。
 4. 按[逐版取证与汇报](REPAIR_PROOF.md)用 `run` 采集测试输出，复审后立即留版并核验。向用户发送本版进度后，使用 `report` 登记原文与消息引用。中断时先查 `plan --root` 的待汇报项。

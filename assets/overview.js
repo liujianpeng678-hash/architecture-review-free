@@ -18,8 +18,62 @@ const project=DATA.meta.project||"项目"
 let openExpert
 document.documentElement.lang="zh-CN"
 document.title=project+" · 架构审查 · "+version
-$("title").textContent="一、"+project+"的核心架构"
-$("summary").textContent=view.summary||view.warning
+$("title").textContent="一、核心架构"
+const fit=view.fit
+const proposed=fit?.basis==="inspected"&&["局部调整","逐步迁移"].includes(fit.extent)
+function showFit(){
+  const initial=fit?.basis==="requirements"
+  $("currentType").textContent=fit?.current||(initial?"仅有需求，尚未核实当前架构":"当前类型待验证")
+  $("fitTitle").textContent=fit?(initial?"仅需求初判 · ":"")+fit.title+" · "+fit.extent:"本版未记录推荐依据，待验证"
+  if(!fit)return
+  const fact=$("facts")
+  if(fit.current){
+    fact.hidden=false
+    for(const [k,t] of Object.entries({entry:"入口",calls:"业务调用",data:"数据",deployment:"部署"}))
+      fact.append(create("p",t+"　"+fit.evidence[k]))
+    for(const flow of view.flows)fact.append(create("p",flow.name+"　"+flow.evidence))
+  }
+  $("fitAction").textContent=fit.action
+  const graph=$("future")
+  graph.hidden=!fit.graphs.length
+  for(const flow of fit.graphs){
+    const row=create("div",null,"route")
+    for(const [i,n] of flow.nodes.entries()){
+      if(i){
+        const link=create("i",n.action)
+        link.append(create("small",n.edge+"连接"))
+        row.append(link)
+      }
+      const node=create("span")
+      node.append(create("b",n.name),create("small",n.role),create(n.change==="保留"?"small":"em",n.change))
+      row.append(node)
+    }
+    graph.append(create("strong",flow.name+" · "+(fit.extent==="保持现状"?"沿用现有流程":"预期，未实施")),row)
+  }
+  const why=$("whyFit")
+  why.hidden=false
+  for(const [k,label] of Object.entries({reason:"理由与效果",cost:"代价",confidence:"判断依据与限制",acceptance:"验收"}))
+    why.append(create("p",label+"　"+fit[k]))
+  for(const a of fit.axes)
+    why.append(create("p",a.label+" · "+({yes:"是",no:"否",unknown:"未知"})[a.value]+"　"+a.evidence))
+  for(const q of fit.questions||[])why.append(create("p","需要确认　"+q))
+  if(!fit.scenarios?.length)return
+  $("simulation").hidden=false
+  $("simTitle").textContent="试一试 · "+fit.scene+"（示意）"
+  const buttons=$("simButtons")
+  function choose(item,b){
+    for(const el of buttons.children)press(el,b===el)
+    $("simBefore").textContent="当前架构 · 示意　"+item.before
+    $("simAfter").textContent="推荐架构 · 预期　"+item.after
+  }
+  for(const item of fit.scenarios){
+    const b=button(item.action,()=>choose(item,b))
+    buttons.append(b)
+  }
+  buttons.firstChild.click()
+}
+showFit()
+$("summary").textContent=project+" · "+(view.summary||view.warning)
 function switchStyle(expert){
   $("overview").hidden=expert
   $("professional").hidden=!expert
@@ -157,8 +211,8 @@ function showDelta(){
 }
 showDelta()
 
-const topIssues=view.issues.filter(q=>!q.gap).slice(0,3)
-$("problems").querySelector("h2").textContent="二、"+(topIssues.length===3?"最重要的三个问题":"本版优先问题（"+topIssues.length+"）")
+const selectable=view.issues.filter(q=>!q.gap)
+const topIssues=selectable.slice(0,3)
 if(!topIssues.length)$("problems").append(create("small",view.issues.length||view.warning?"证据或方案不足，暂不排序。":"本版没有记录未解决问题。","empty"))
 topIssues.forEach((q,i)=>{
   const el=create("article",null,"issue"),body=create("div",null,"specific")
@@ -187,30 +241,51 @@ const levels={HIGH:"高",MED:"中",LOW:"低"}
 const modes=["长期模式","完美模式"]
 const queue=["HIGH","MED","LOW"].flatMap(level=>view.issues.filter(q=>q.severity===level))
 const sequence="先核对当前版本、证据和授权，保存可恢复基线。按风险从高到低，每次只处理一个根因。先复现，获授权后按最小范围修复，跑原功能及相关回归，按风险验收，高风险须独立验收。逐项复评、留版并汇报后再继续。缺证或受阻时停止并列明剩余项。复制不代表授权修改。"
-const ticks=topIssues.map(()=>new Set())
+const guard="第 1 步　获得明确授权后，先将当前全部代码（含未提交和未跟踪改动）、必要配置和受影响数据实际备份到受保护且不会被改动覆盖的位置。安全记录时间、位置、范围和恢复方法，不在报告暴露密钥或原始数据。用隔离副本试恢复，核对关键记录并跑通原有核心流程。备份缺失、失败、恢复未验证或验证失败立即停止，验证通过才允许逐项改动。"
+const undo="验收失败立即停止，保护新增数据，按已验证方法还原受影响部分，再核对数据并复测核心流程。可能覆盖新增数据时先停下说明冲突。"
+const preserve="保留现有架构，不拆分模块，不改变模块间接口、数据边界或部署方式。遇到冲突停止并说明。"
+let adopt=false,revealed=false
+$("guard").textContent=guard
+$("undo").textContent=undo
+const preface=()=>adopt?guard+"\n"+undo+"\n按推荐架构调整 · "+fit.title+"。仅限选中项，按推荐策略核验恢复凭据后冻结根因。不得扩大范围。":preserve
+const ticks=selectable.map(()=>new Set())
+function plan(q){
+  if(q.gap)return {conflict:q.gap}
+  if(adopt||fit&&q.plan.keep==="same")return q.plan
+  return fit&&q.plan.keep||{conflict:"本版未核实保留架构的可行方案，请先复评。"}
+}
+function strategy(next){
+  if(next&&!proposed)return
+  if(adopt!==next)ticks.forEach(t=>t.clear())
+  adopt=next
+  pick(single,index,mode,revealed)
+}
+$("keep").onclick=()=>strategy(false)
+$("adopt").onclick=()=>strategy(true)
+$("adopt").disabled=!proposed
 const phase=p=>p.confirmation?"目标已确认 · 实施计划":"实施计划草案"
 let single=false,mode=0,index=0,stage=0,epoch=0
 function scope(){
-  return single?topIssues.slice(index,index+1):queue.filter(q=>mode||q.severity!=="LOW")
+  return single?selectable.slice(index,index+1):queue.filter(q=>mode||q.severity!=="LOW")
 }
 function lines(q){
-  const p=q.plan
+  const p=plan(q)
   const lines=[levels[q.severity]+"等级 · "+q.name+" · "+q.key,"对应问题　"+q.problem,"审查依据　"+q.evidence]
-  if(q.gap)return [...lines,"暂缓　"+q.gap]
-  return [...lines,"影响　"+p.impact,"复现与依据　"+p.proof,"目标　"+p.target,"场景示意　"+p.scene,
+  if(p.conflict)return [...lines,"停止　"+p.conflict]
+  return [...lines,"影响　"+q.plan.impact,"复现与依据　"+q.plan.proof,"目标　"+p.target,"场景示意　"+p.scene,
     ...p.stages.map(s=>s.action+"　现状 "+s.before+" → 目标 "+s.after+"　"+s.effect),
     "取舍　"+p.tradeoff,"适用范围　"+p.scope,phase(p)+(p.confirmation?"　"+p.confirmation:""),
-    ...p.steps.map((t,i)=>(i+1)+". "+t),"回退办法　"+p.rollback,"验收清单",...p.checks.map(t=>"□ "+t)]
+    ...p.steps.map(t=>"· "+t),"回退办法　"+p.rollback,"验收清单",...p.checks.map(t=>"□ "+t)]
 }
 function makeText(){
   const list=scope()
   if(!list.length)return ""
   const range=single?"单项方案":modes[mode]+" · "+(mode?"全部等级，含低等级":"全部中、高等级")+" · 共 "+list.length+" 项"
-  return [project+" · "+version+" · "+range,view.goal||"项目目标待核",sequence,
+  return [preface(),project+" · "+version+" · "+range,view.goal||"项目目标待核",sequence,
     ...list.flatMap((q,i)=>["",...lines(q)]),"","复查所选范围，记录实际改动、原因、验证结果、分数及关联变化，未验证项不得视作完成。"].join("\n")
 }
 function compare(){
-  const p=topIssues[index].plan,s=p.stages[stage]
+  const p=plan(selectable[index]),s=p.stages[stage]
   for(const key of ["before","after"]){
     $(key).querySelector(".mini").textContent=key==="before"?"现状示意":"目标示意"
     $(key).querySelector("output").textContent=s[key]
@@ -220,10 +295,11 @@ function compare(){
   $("position").textContent=(stage+1)+" / "+p.stages.length
   $("advance").textContent=p.stages[stage+1]?.action||"重新模拟"
 }
-$("advance").onclick=()=>{stage=(stage+1)%topIssues[index].plan.stages.length;compare()}
+$("advance").onclick=()=>{stage=(stage+1)%plan(selectable[index]).stages.length;compare()}
 $("reset").onclick=()=>{stage=0;compare()}
 function showPlan(){
-  const p=topIssues[index].plan
+  const p=plan(selectable[index])
+  $("intro").textContent=preface()
   stage=0
   compare()
   $("planTitle").textContent=p.target
@@ -249,6 +325,7 @@ function showPlan(){
   count()
 }
 function showBatch(list){
+  $("batchIntro").textContent=preface()
   $("batchTitle").textContent=modes[mode]+" · "+list.length+" 项"
   $("modeNote").textContent=Object.entries(levels).map(([l,title])=>title+"等级 "+list.filter(q=>q.severity===l).length+" 项").join("　")
   $("batchList").replaceChildren(...list.map((q,i)=>{
@@ -260,14 +337,19 @@ function showBatch(list){
   $("sequence").textContent=sequence
 }
 function pick(one,i=index,chosen=mode,explicit=false){
-  single=one; index=i; mode=chosen
+  single=one; index=i; mode=chosen; revealed=explicit
+  press($("keep"),!adopt);press($("adopt"),adopt)
+  $("safe").hidden=!adopt
+  $("blocked").hidden=true
   epoch++
   $("copyStatus").textContent="";$("copyText").hidden=true;$("copyText").value=""
   press($("bulk"),!one);press($("singlePick"),one)
   $("batchPick").hidden=one;$("plans").hidden=!one
   $("batchDetails").hidden=$("planBody").hidden=true
   $("decision").querySelectorAll("details").forEach(d=>d.open=false)
-  const list=scope()
+  const list=scope(),first=list.length?plan(list[0]):null
+  $("priority").textContent=!first?"本范围没有未解决问题。":first.conflict?"暂停 · "+first.conflict:
+    (adopt?"恢复验证通过后，":"")+(one?"本次只做　":"优先处理　")+first.target
   for(const [k,id] of ["long","full"].entries()){
     const show=explicit&&!one&&k===mode
     press($(id),k===mode)
@@ -276,15 +358,16 @@ function pick(one,i=index,chosen=mode,explicit=false){
     $(id+"Count").textContent=show?(mode?"所有等级，含低等级":"全部中、高等级")+" · 共 "+list.length+" 项":""
   }
   Array.from($("plans").children).forEach((b,k)=>press(b,k===index))
+  $("readMore").disabled=!list.length
   $("readMore").textContent=one?"展开方案详情 ↓":"展开修复清单 ↓"
   $("readMore").setAttribute("aria-expanded","false")
-  $("readMore").setAttribute("aria-controls",one?"planBody":"batchDetails")
+  $("readMore").setAttribute("aria-controls",one?(first.conflict?"blocked":"planBody"):"batchDetails")
   $("copyOne").textContent=one?"复制所选方案":"复制"+modes[mode]+"方案"
   $("copyOne").disabled=!list.length
-  if(one)showPlan()
+  if(one&&!first.conflict)showPlan()
   else $("batchList").replaceChildren()
 }
-topIssues.forEach((q,i)=>{
+selectable.forEach((q,i)=>{
   const b=button("",()=>pick(true,i))
   b.append(create("span",(i+1)+"　"+q.name))
   if(!i)b.append(create("small","首选"))
@@ -296,7 +379,9 @@ $("bulk").onclick=()=>pick(false)
 $("long").onclick=()=>pick(false,index,0,true)
 $("full").onclick=()=>pick(false,index,1,true)
 $("readMore").onclick=()=>{
-  const box=single?$("planBody"):$("batchDetails")
+  const conflict=single&&plan(selectable[index]).conflict
+  const box=conflict?$("blocked"):single?$("planBody"):$("batchDetails")
+  if(conflict)box.textContent=preface()+" 暂停处理　"+conflict
   if(box.hidden&&!single)showBatch(scope())
   box.hidden=!box.hidden
   if(box.hidden)box.querySelectorAll("details").forEach(d=>d.open=false)
@@ -315,6 +400,6 @@ $("copyOne").onclick=async()=>{
     try{copied=document.execCommand("copy")}catch{}
   }
   if(copied){area.hidden=true;$("copyOne").focus()}
-  $("copyStatus").textContent=copied?"已复制完整方案，未执行修复。":"已选中完整方案，请按 Ctrl+C 或长按复制。"
+  $("copyStatus").textContent=copied?"已复制完整方案，未执行备份或修复。":"已选中完整方案，请按 Ctrl+C 或长按复制。"
 }
 pick(false)

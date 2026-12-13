@@ -40,7 +40,7 @@ git clone https://github.com/liujianpeng678-hash/architecture-review-free.git "$
 用 $architecture-review-report-only 增量更新上次审查，说明哪些模块变了、哪些结论需要重新验证。
 ```
 
-免费仓库沿用原调用名。只保留一份安装。独立安装自带简版目标与规划流程。首次完整留版后打开 `.codemap/audit-site.html` 切换整版报告。请按代理给出的实际路径打开 HTML 报告。审查本身不代表授权修改项目代码。
+免费仓库沿用原调用名。只保留一份安装。独立安装自带简版目标与规划流程。首次完整留版后打开 `.codemap/audit-site.html` 切换整版报告。请按代理给出的实际路径打开 HTML 报告。报告按核心架构、推荐架构、最重要的三个问题、解决方案分节。默认保留现有架构。审查、选择或复制不授权修改项目。获准按推荐架构调整时，必须先[备份并验证恢复](reference/WORKFLOW.md#架构策略与恢复门禁)。
 
 其他 AI 编程工具可以使用它们支持的 Skill 目录；也可以让代理读取本项目的 `SKILL.md` 并按其执行。必须保留 `scripts/`、`reference/` 和 `assets/` 等完整资源。
 

@@ -1,4 +1,4 @@
-"""三段报告的审查输入、写入约束与只读投影。评分和问题身份沿用原审计。"""
+"""四段报告的审查输入、写入约束与只读投影。评分和问题身份沿用原审计。"""
 import argparse
 import json
 import re
@@ -8,6 +8,7 @@ from audit_contract import stable_json_hash
 from audit_state import test_evidence_stale, dependency_evidence_stale
 from ledger import issue_records, SEV_ORDER, _find_versions_dir
 from repair_gate import risk_level
+from architecture_fit import check_fit, project_fit
 
 
 def by_id(state):
@@ -75,18 +76,19 @@ def validate(state, report, writing=False):
                     and items(node.get("modules"))
                     and all(isinstance(mid, str) and mid in ids for mid in node["modules"]),
                     flow["name"] + ".nodes")
+    if writing or "fit" in report:
+        check_fit(report.get("fit"), report["flows"])
     for key, p in report["plans"].items():
         if strings(p, "pending"):
             continue
-        require(strings(p, "feature problem impact proof target scene tradeoff scope rollback"), key)
+        require(strings(p, "feature problem impact proof"), key)
         require(all(type(p.get(k)) is int and 1 <= p[k] <= 3
                     for k in ("relevance", "harm", "cost")), key + ".priority")
-        require(items(p.get("stages"), 2) and all(strings(s, "action before after effect")
-                for s in p["stages"]), key + ".stages")
-        for field in ("steps", "checks"):
-            require(items(p.get(field)) and all(isinstance(s, str) and s.strip()
-                    for s in p[field]), key + "." + field)
-        require("confirmation" not in p or strings(p, "confirmation"), key + ".confirmation")
+        validate_steps(p, key)
+        if writing or "fit" in report:
+            alternative = p.get("keep")
+            if alternative != "same" and not strings(alternative, "conflict"):
+                validate_steps(alternative, key + ".keep")
     changes = report.get("changes", {})
     require(isinstance(changes, dict), "changes")
     if changes:
@@ -94,6 +96,16 @@ def validate(state, report, writing=False):
     for mid, row in changes.items():
         require(strings(row, "what why result proof") and type(row.get("comparable")) is bool,
                 "changes." + mid)
+
+
+def validate_steps(p, key):
+    require(strings(p, "target scene tradeoff scope rollback"), key)
+    require(items(p.get("stages"), 2) and all(strings(s, "action before after effect")
+            for s in p["stages"]), key + ".stages")
+    for field in ("steps", "checks"):
+        require(items(p.get(field)) and all(isinstance(s, str) and s.strip()
+                for s in p[field]), key + "." + field)
+    require("confirmation" not in p or strings(p, "confirmation"), key + ".confirmation")
 
 
 def fresh(mods, m):
@@ -111,7 +123,7 @@ def review(state):
         return {}, "未记录功能映射与拆卸证据"
     try:
         validate(state, data)
-    except (TypeError, KeyError, ValueError):
+    except (TypeError, KeyError, ValueError, AttributeError):
         return {}, "报告依据已过期或不完整，待重新核对"
     return data, ""
 
@@ -227,6 +239,7 @@ def project(state, path):
     mods = by_id(state)
     return dict(goal=report.get("goal"), summary=report.get("summary"),
                 flows=report.get("flows", []), warning=warning,
+                fit=project_fit(report.get("fit"), report.get("flows", [])),
                 issues=issue_list(state, report), changes=changes(state, path, report, marks),
                 marks=marks, freshness={k: fresh(mods, m) for k, m in mods.items()})
 

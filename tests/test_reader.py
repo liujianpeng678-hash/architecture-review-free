@@ -1,4 +1,4 @@
-"""三段视图必须保持全量证据、原评分和跨版隔离。"""
+"""四段视图必须保持全量证据、原评分和跨版隔离。"""
 import copy
 import json
 from pathlib import Path
@@ -34,6 +34,12 @@ class ReaderTests(Base):
                          json.dumps({"modules": {}, "reader": bad}))
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(before, Path(self.state).read_bytes())
+        with self.assertRaises(ValueError):
+            validate(state, packet, writing=True)
+        packet["fit"] = dict(basis="unknown", extent="待验证", action="核实入口", cost="待评估",
+                             confidence="缺部署证据", reason="证据不足", acceptance="复核入口",
+                             choices=[], signals={k: dict(value="unknown", evidence="尚未核实")
+                             for k in "simple domains replace extend scale ops".split()})
         validate(state, packet, writing=True)
         state["reader"] = packet
         view = project(state, None)

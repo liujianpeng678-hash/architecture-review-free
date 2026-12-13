@@ -179,30 +179,66 @@ button:disabled{opacity:.6;cursor:default}
 #panel .grade .slot[data-type="2"] b{color:#a34016}
 #panel .grade summary:focus-visible{outline:2px solid #166fb0;outline-offset:2px}
 @media(max-width:510px){#panel .grade summary{padding:10px;grid-template-columns:minmax(104px,1fr) minmax(25px,60px) 51px 16px 16px}}
+#overview{overflow-wrap:anywhere}
+#currentType,#fitTitle{font-size:18px;font-weight:700;color:var(--teal)}
+#fitView details,#facts{border-top:1px solid var(--line);padding:11px 0}
+#fitView p,#facts p{margin:6px 0}
+#fitView summary,#facts summary,#safe summary{font-size:15px}
+#future{background:#edf8f5;border-radius:12px;margin:14px 0;padding:15px;color:#173e36}
+.route{display:flex;align-items:center;gap:8px;margin:8px 0;flex-wrap:wrap}
+.route span{flex:1 1 116px;border:1px solid #b7dad3;background:white;padding:10px;border-radius:9px;text-align:center}
+.route small{display:block;color:#3c6057;font-weight:500}
+.route i{font-size:13px;font-style:normal;text-align:center;flex:0 1 82px}
+.route i:after{content:" →";display:block;font-weight:bold}
+.route em{font-size:12px;color:#714409;background:#ffedbe;border-radius:4px;font-style:normal;padding:1px 4px}
+#architecture,#simButtons{display:flex;gap:9px;margin:8px 0 14px}
+#architecture button,#simButtons button{border:1px solid var(--line);border-radius:9px;flex:1;padding:10px 4px;font-size:15px}
+#architecture button[aria-pressed=true],#simButtons button[aria-pressed=true]{background:#e5f7f3;border:2px solid #07806e;color:#085849;font-weight:750}
+#safe{background:#fff6df;color:#653f0c;border-radius:9px;padding:10px 12px;margin-bottom:14px}
+#safe summary{color:inherit}
+#decision .field{display:block;margin:12px 0 6px}
+#decision #switcher{margin:12px 0}
+#priority{font-weight:650}
+#future[hidden],#safe[hidden],#planBody[hidden],#simulation[hidden]{display:none}
+@media(max-width:620px){.route{flex-direction:column;gap:4px}.route span,.route i{flex:auto;width:100%}.route i:after{content:" ↓";display:inline}}
 </style>
 <main id="overview">
 <header><h1 id="title"></h1><button id="professionalButton">专业模式</button></header>
-<p id="summary"></p>
+<p id="currentType"></p><p id="summary"></p>
 <nav id="tabs"><div></div><small>点功能看评分，展开模块看关联</small></nav>
 <div id="map"></div>
 <p id="help" aria-live="polite"></p>
 <div id="panel" hidden><header><h3 id="pt"></h3><button id="close">收起 ↑</button></header>
 <p>点开模块，金色高亮与它必须一起处理的模块。</p><div id="grades"></div></div>
 <details id="delta"><summary><b id="deltaTitle"></b><small id="deltaSub"></small></summary><div id="changeList"></div><p id="context" class="reason"></p><button id="previous" class="switch"></button></details>
-<section id="problems"><h2></h2></section>
+<details id="facts" hidden><summary>怎样判断当前架构？</summary></details>
+<section id="fitView"><h2>二、推荐架构</h2>
+<p id="fitTitle"></p><p id="fitAction"></p><div id="future" hidden></div>
+<details id="simulation" hidden><summary id="simTitle"></summary>
+<div id="simButtons" role="group" aria-label="模拟操作"></div>
+<div aria-live="polite"><p id="simBefore"></p><p id="simAfter"></p></div></details>
+<details id="whyFit" hidden><summary>为什么推荐？代价是什么？</summary></details></section>
+<section id="problems"><h2>三、最重要的三个问题</h2></section>
 <section id="decision">
-<header><h2>三、解决方案</h2><a href="#overview" class="back">↑ 回看核心架构</a></header>
+<header><h2>四、解决方案</h2><a href="#overview" class="back">↑ 回看核心架构</a></header>
+<b class="field" id="archLabel">这次改架构吗？</b>
+<div id="architecture" role="group" aria-labelledby="archLabel"><button id="keep">保留现有架构</button><button id="adopt">按推荐架构调整</button></div>
+<details id="safe" hidden><summary>第 1 步　先备份，确认能恢复再改</summary><p id="guard"></p><p id="undo"></p></details>
+<b class="field">修复模式</b>
 <nav id="switcher" aria-label="方案选择"><button id="bulk">一键方案</button><button id="singlePick">单项方案</button></nav>
 <div id="batchPick"><div id="modes" role="group" aria-label="选择一键方案的修复范围">
 <button id="long" aria-controls="longCount" aria-expanded="false" aria-pressed="true"><span>长期模式</span><i aria-hidden="true"></i><em id="longCount" aria-live="polite" hidden></em></button>
 <button id="full" aria-controls="fullCount" aria-expanded="false" aria-pressed="false"><span>完美模式</span><i aria-hidden="true"></i><em id="fullCount" aria-live="polite" hidden></em></button></div>
 </div>
 <nav id="plans" aria-label="按问题选择方案"></nav>
+<p id="priority" aria-live="polite"></p>
+<small>仅生成方案，选择和复制不会执行备份或修改项目。</small>
 <div class="pickTools"><button id="readMore" aria-expanded="false" aria-controls="planBody">展开方案详情 ↓</button><button id="copyOne">复制所选方案</button></div>
 <p id="copyStatus" role="status"></p><textarea readonly hidden id="copyText" aria-label="所选方案的完整内容"></textarea>
-<div id="batchDetails" hidden><h3 id="batchTitle"></h3><p id="modeNote"></p><div id="batchList"></div><p id="sequence"></p></div>
+<p id="blocked" hidden></p>
+<div id="batchDetails" hidden><h3 id="batchTitle"></h3><p id="batchIntro"></p><p id="modeNote"></p><div id="batchList"></div><p id="sequence"></p></div>
 <div id="planBody" hidden>
-<h3 id="planTitle"></h3><details class="fold"><summary>目标效果与取舍<small>交互对比</small></summary>
+<h3 id="planTitle"></h3><p id="intro"></p><details class="fold"><summary>目标效果与取舍<small>交互对比</small></summary>
 <p id="scene"></p>
 <div class="pair" aria-live="polite">
 <div class="frame" id="before"><div class="lineup">当前表现<span class="mini"></span></div><output></output><div class="caption"></div></div>

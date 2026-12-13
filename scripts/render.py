@@ -240,7 +240,7 @@ def render_site(index, live_html, project_name='架构审查', versions_root=Non
                 current = False
                 if page.is_file():
                     with page.open("rb") as handle:
-                        current = b'id="expertStyle"' in handle.read(2048)
+                        current = b'data-reader="four"' in handle.read(2048)
                 if not current:
                     legacy[version] = project_archive(folder)
             prefix = "V" + str(int(version.split("-v")[1]))

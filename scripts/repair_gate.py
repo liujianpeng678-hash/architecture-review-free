@@ -266,6 +266,33 @@ def freeze_repair(args, contract):
             raise ValueError("修前须有来源一致、审计新鲜的完整活动留版")
         if issue_records(ctx["previousState"]) != issue_records(state):
             raise ValueError("问题清单与留版不一致，请先留存审查更正")
+        # 此入口只冻结范围，不运行项目修改。保留架构和推荐调整不能互相借用授权。
+        receipt = None
+        if args.strategy == "recommended":
+            from recovery import verified
+            try:
+                receipt = verified(root, args.recovery)
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                raise ValueError("备份或隔离恢复验证不完整，停止改动") from exc
+        elif args.recovery:
+            raise ValueError("恢复凭据仅适用于按推荐架构调整")
+        if receipt and "reader" not in state:
+            raise ValueError("须先核实本版推荐方案")
+        if "reader" in state or "reader" in ctx["previousState"]:
+            from reader import review
+            report, warning = review(state)
+            fit = report.get("fit", {})
+            if warning or report != ctx["previousState"].get("reader"):
+                raise ValueError("方案已过期或与留版不符，请先复核")
+            if receipt and (fit.get("basis") != "inspected" or
+                            fit.get("extent") not in ("局部调整", "逐步迁移")):
+                raise ValueError("无可实施的推荐架构")
+            for key in keys:
+                plan = report["plans"][key]
+                keep = plan.get("keep")
+                if plan.get("pending") or (not receipt and (not keep or
+                        isinstance(keep, dict) and keep.get("conflict"))):
+                    raise ValueError("缺少兼容所选策略的方案，请先复核")
         pending = {
             "graph": dependency_graph(state), "allIssues": issue_records(state),
             "token": uuid.uuid4().hex, "baseline": latest, "sourceFingerprint": fingerprint,
@@ -274,6 +301,9 @@ def freeze_repair(args, contract):
             "authorized": sorted(authorized), "risks": risks, "modules": modules,
             "statePath": state_path,
         }
+        pending["strategy"] = args.strategy
+        if receipt:
+            pending["recoveryDigest"] = receipt
         if group:
             pending["aggregate"] = group
             if group["action"] == "close":
@@ -528,6 +558,8 @@ def main():
     freeze.add_argument("--same-root", default=[], action="append")
     freeze.add_argument("--root-cause", required=True)
     freeze.add_argument("--aggregate-plan")
+    freeze.add_argument("--strategy", choices=["keep", "recommended"], default="keep")
+    freeze.add_argument("--recovery", help="受保护目录下的 verified.json")
     withdraw = commands.add_parser("withdraw", help="核验恢复基线，归档未发布冻结")
     withdraw.add_argument("--root", required=True)
     withdraw.add_argument("--state")

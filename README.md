@@ -2,7 +2,7 @@
 
 [中文安装与使用](INSTALL.zh-CN.md) · [Download ZIP](https://github.com/liujianpeng678-hash/architecture-review-free/archive/refs/heads/main.zip)
 
-Open `.codemap/audit-site.html` after the first complete retained review. Switch versions, inspect the core user flows, and compare evidence-backed proposals. Select a module to see which other modules must change with it. Professional mode keeps the dependency map and original scores available. Copying a proposal does not run it.
+Open `.codemap/audit-site.html` after the first complete retained review. Switch versions, inspect the core user flows, and compare evidence-backed proposals. Select a module to see which other modules must change with it. Professional mode keeps the dependency map and original scores available. The report shows current architecture, recommended architecture, up to three priority issues, and solutions. Plans default to preserving current boundaries. A recommended structural change requires explicit authorization, a protected backup and an isolated recovery check before work begins. [Recovery procedure](reference/WORKFLOW.md#架构策略与恢复门禁). Copying a proposal does not run it.
 
 The public free package uses `$architecture-review-report-only` for compatibility. Keep only one installation. Python 3.9+ and a coding agent are sufficient. No activation, hosted dashboard or separate skill installation is required. Review records stay in the project. Keep reports private if they contain proprietary code or findings.
 
