@@ -246,8 +246,6 @@ def freeze_repair(args, contract):
         elif any(set(keys) & ({parent} | issue_scope(item))
                  for parent, item in groups.items() if not item["closed"]):
             raise ValueError("已登记的聚合风险须使用原聚合计划")
-        if not group and risk_level(risks[args.issue]) != "HIGH" and high_risks(risks):
-            raise ValueError("存在未结清的高风险，不能领取中风险")
         modules = {mid: dict({k: m.get(k) for k in ("contentHash", "testsHash", "score", "grade")},
                              basis=(m.get("reviewMeta") or {}).get("scoreBasis"))
                    for mid, m in module_map(state).items()}
@@ -278,7 +276,9 @@ def freeze_repair(args, contract):
             raise ValueError("恢复凭据仅适用于按推荐架构调整")
         if receipt and "reader" not in state:
             raise ValueError("须先核实本版推荐方案")
+        withheld = set()
         if "reader" in state or "reader" in ctx["previousState"]:
+            from occurrence import withheld_repairs
             from reader import review
             report, warning = review(state)
             fit = report.get("fit", {})
@@ -287,12 +287,18 @@ def freeze_repair(args, contract):
             if receipt and (fit.get("basis") != "inspected" or
                             fit.get("extent") not in ("局部调整", "逐步迁移")):
                 raise ValueError("无可实施的推荐架构")
+            withheld = withheld_repairs(report)
+            if withheld.intersection(keys):
+                raise ValueError("发生概率判定未安排追加防御，请先复核")
             for key in keys:
                 plan = report["plans"][key]
                 keep = plan.get("keep")
                 if plan.get("pending") or (not receipt and (not keep or
                         isinstance(keep, dict) and keep.get("conflict"))):
                     raise ValueError("缺少兼容所选策略的方案，请先复核")
+        if (not group and risk_level(risks[args.issue]) != "HIGH"
+                and high_risks(risks).keys() - withheld):
+            raise ValueError("存在未结清的高风险，不能领取中风险")
         pending = {
             "graph": dependency_graph(state), "allIssues": issue_records(state),
             "token": uuid.uuid4().hex, "baseline": latest, "sourceFingerprint": fingerprint,
@@ -516,10 +522,14 @@ def plan_repairs(args, state):
     authorized = set(args.authorize or [])
     if authorized - risks.keys():
         raise ValueError("授权清单中有未知问题")
-    high = high_risks(risks)
+    from occurrence import withheld_repairs
+    from reader import review
+    report, _ = review(state)
+    withheld = withheld_repairs(report)
+    high = high_risks(risks).keys() - withheld
     registered = {key for parent, group in groups.items() if not group["closed"]
                   for key in ({parent} | issue_scope(group))}
-    eligible = [key for key in risks if key in authorized and key not in registered
+    eligible = [key for key in risks if key in authorized and key not in registered and key not in withheld
                 and (not high or key in high)]
     if args.aggregate_plan:
         plan = read_json(args.aggregate_plan)
@@ -535,7 +545,7 @@ def plan_repairs(args, state):
         groups[parent] = group
         candidates = remaining or [parent]
         eligible = [key for key in eligible if key != parent and key not in candidates]
-        eligible.extend(key for key in candidates if key in authorized
+        eligible.extend(key for key in candidates if key in authorized and key not in withheld
                         and set(group["children"].get(key, {}).get("sameRoot", {})) <= authorized)
     return {"risks": risks, "authorized": sorted(authorized), "eligible": [] if waiting else eligible,
             "pendingReport": waiting,

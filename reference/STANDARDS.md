@@ -142,7 +142,7 @@ architecture dimensions:
 | 变 | `data_logic` | new content uses data through one stable extension point | catalog/resource coverage, hardcoded branches, registration sites |
 | 变 | `composition_state` | complex behavior is composed and stateful, not condition sprawl | state machines, components, strategies, branch complexity, inheritance depth |
 | 变 | `evolution` | old data upgrades through stable IDs and real migrations | schema version, migration steps, compatibility reads, transactions, rollback |
-| 保 | `safeguards` | regressions can be detected, traced, and recovered | tests, Git, CI, docs, retained audits, snapshots, backups, rollback proof |
+| 保 | `safeguards` | regressions and runtime faults can be detected, observed, traced, and recovered | tests, Git, CI, structured logs, metrics/health checks, diagnostics, snapshots, backups, rollback proof |
 
 Dimension status is one of `good`, `warning`, `risk`, `unknown`:
 
@@ -158,6 +158,12 @@ the project's `standard.json` defines a repeatable dimension rubric. Every `warn
 `risk` needs at least one current evidence item and a primary dimension. The same evidence
 may be referenced elsewhere, but it must not be counted twice. A missing cycle, a tests
 folder, a schema version, or a large file is not by itself proof of health or failure.
+
+## 关键链路性能与防护判定
+
+- 沿真实用户入口、任务入口或公开接口追到状态写入和结果，主动查重复计算、无效遍历、重复读写、串行阻塞。用代表性数据量和触发频次，优先可复现且实际有收益空间的瓶颈。记录入口、数据规模、环境、缓存状态、指标与修前基线；可用计时、调用/读写计数或剖析核实主因。只有猜测时记录待取证及最小验证方法，放入审查笔记或 `reviewMeta.notes`，不登记为发现、不扣分、不入前三、不派修复。
+- 按[发生概率与防御决定](OCCURRENCE.md)核对实际触发、损失与已有保护。纯假设防线只留取证笔记。已证实的问题保留原证据与评分，低价值防御可明确不追加。已有多余分支只在可证明有维护或运行成本且能安全精简时提出移除。
+- 性能方案分开写修前基线、预期目标及修后实际收益。修后用同入口、数据、环境和缓存条件复测，验证输出、边界行为与证据一致。条件不齐或尚未复测时如实写明；不把演示、目标或估算当实际收益。性能和防护结论沿用原评分档位与严重度。
 
 ## Module review protocol
 
@@ -181,9 +187,12 @@ JSON validation checks record consistency, not the truth of a diagnosis.
 > inspect silent-failure corners (re-entry, edge/empty inputs, interrupted transitions,
 > swallowed errors or masking defaults) and whether failure paths expose fast-fail
 > boundary errors plus enough diagnostic context to localize root cause without a second
-> logging pass. Use search
+> logging pass. For long-running services, async pipelines, or cross-device sync, also
+> check runtime observability (key structured logs, failure/latency signals, and health or
+> status visibility). Use search
 > to locate evidence, then read enough surrounding code and dependencies to test the
 > diagnosis. No marker hits, file size, or a few excerpts alone establish module health.
+> 按上文「关键链路性能与防护判定」沿实际入口核查。只将证据充分的瓶颈、实际有害的冗余和必要保护缺口纳入发现；将性能猜测记在待取证笔记，剔除低概率低损失或纯假设兜底。每项修正写明怎样复验原行为、重试、异常或恢复等相关冲突。
 > Assess adapters and compatibility code by their actual boundary and maintenance value.
 > Use the scoring rubric, taxonomy and severity rules below, including project tag
 > overrides: {paste effective rubric, taxonomy, severity and judgment rules}.

@@ -54,3 +54,37 @@ class FitTests(unittest.TestCase):
             (out / "snapshot/rows").write_text("6")
             with self.assertRaises(ValueError):
                 verified(root, record)
+
+    def test_recovery_excludes_regenerable_caches_and_reuses_prev_snapshot_safely(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "app"
+            out1, out2 = Path(d) / "v1", Path(d) / "v2"
+            root.mkdir()
+            (root / ".godot").mkdir()
+            (root / ".godot/cache.bin").write_text("regenerable")
+            (root / "build").mkdir()
+            (root / "build/out.pck").write_text("artifact")
+            (root / "cfg").write_text("2")
+            (root / "rows").write_text("5")
+            (root / "asset.bin").write_text("unchanged-heavy-asset")
+            script = Path(d) / "trusted.py"
+            script.write_text(
+                'from pathlib import Path\n'
+                'assert Path("rows").read_text()=="5"\n'
+                'assert not Path(".godot").exists() and not Path("build").exists()\n'
+                'print("DATA_OK")\nprint("CORE_OK")\n'
+            )
+            prepare(root, out1, ["cfg"], ["rows"], script)
+            rec1 = out1 / "verified.json"
+            self.assertTrue(verified(root, rec1))
+            # 改写一个源码文件，再用 reuse_from 建第 2 份快照：未变资产隔离复用且源码独立落盘
+            (root / "cfg").write_text("3")
+            prepare(root, out2, ["cfg"], ["rows"], script, reuse_from=rec1)
+            rec2 = out2 / "verified.json"
+            self.assertTrue(verified(root, rec2))
+            # 确认主备份与源工程完全物理隔离：改坏源工程资产绝不污染任何快照
+            (root / "asset.bin").write_text("corrupted-in-root")
+            self.assertEqual((out1 / "snapshot/asset.bin").read_text(), "unchanged-heavy-asset")
+            self.assertEqual((out2 / "snapshot/asset.bin").read_text(), "unchanged-heavy-asset")
+            with self.assertRaises(ValueError):
+                verified(root, rec2)

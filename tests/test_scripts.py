@@ -69,6 +69,52 @@ class TestScan(Base):
             {"id": "m_empty", "label": "E", "band": "b", "coupling": "low", "deps": [], "paths": ["nope/**/*.py"]},
         ]})
 
+    @unittest.skipUnless(shutil.which("git"), "需要 Git")
+    def test_git_baseline_keeps_worktree_and_history_evidence(self):
+        self._project()
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", self.d, *args], stderr=subprocess.DEVNULL, text=True
+            ).strip()
+
+        git("init", "-q")
+        git("add", "src")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
+        head = git("rev-parse", "HEAD")
+        result = run("scan.py", "--root", self.d, "--state", self.state, "--stamp-rev")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.load()["meta"]["rev"], head)
+
+        def scan():
+            result = run("scan.py", "--root", self.d, "--state", self.state)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        self.assertEqual(scan()["git"], {"head": head, "since": head, "commits": [],
+                                       "commit_count": 0, "changed_files": 0, "changed_modules": []})
+        state = self.load()
+        state["modules"][0].update(auditedHash=state["modules"][0]["contentHash"], score=90)
+        self.save(state)
+        write(os.path.join(self.d, "src/a.py"), "new_value = 42\n")
+        edited = scan()
+        self.assertEqual(edited["stale"], ["m_a"])
+        self.assertEqual(edited["git"]["commit_count"], 0)
+        git("add", "src/a.py")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "edit")
+        committed = scan()["git"]
+        self.assertEqual(committed["changed_modules"], ["m_a"])
+        self.assertEqual(committed["changed_files"], 1)
+        self.assertEqual(committed["commit_count"], 1)
+        for revision in (head[:12], "invalid-baseline"):
+            state["meta"]["rev"] = revision
+            self.save(state)
+            observed = scan()["git"]
+            if revision == "invalid-baseline":
+                self.assertIn("note", observed)
+            else:
+                self.assertEqual(observed["changed_modules"], ["m_a"])
+
     def test_loc_hash_empty(self):
         self._project()
         r = run("scan.py", "--root", self.d, "--state", self.state, "--write")

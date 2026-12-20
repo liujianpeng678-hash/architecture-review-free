@@ -18,7 +18,7 @@ from pathlib import Path
 from html import escape
 from base64 import b64encode
 from hashlib import sha256
-from reader import project
+from reader import issue_list, performance, project, report_performance, review
 
 from ledger import build_maintenance_ledger, split_report_themes
 
@@ -227,59 +227,204 @@ def load_standard(state_path, explicit=None):
     return None
 
 
-def render_site(index, live_html, project_name='架构审查', versions_root=None):
-    """Version browser over the existing live page and immutable archived HTML."""
-    options = ['<option value="current">当前工作视图</option>']
-    legacy = {}
+def _build_version_change_meta(versions_root, version, state_cache):
+    """从不可变留版只读提取本版改动摘要，零改动任何归档产物。"""
+    if not versions_root:
+        return None
+    def load_state(ver):
+        if ver in state_cache:
+            return state_cache[ver]
+        p = Path(versions_root) / ver / "modules.json"
+        if not p.is_file():
+            state_cache[ver] = None
+            return None
+        try:
+            data = json.loads(p.read_text("utf-8-sig"))
+        except (OSError, ValueError):
+            data = None
+        state_cache[ver] = data
+        return data
+
+    cur = load_state(version)
+    if not cur:
+        return None
+    av = cur.get("auditVersion") or {}
+    base = av.get("baseline")
+    created_at = av.get("createdAt") or ""
+    if not base or not re.fullmatch(r"audit-v[0-9]+", str(base)):
+        return {
+            "version": version,
+            "baseline": None,
+            "createdAt": created_at,
+            "summaryTag": "首次审查",
+            "totalChanged": 0,
+            "highlights": [],
+        }
+    prev = load_state(base)
+    if not prev:
+        return None
+    old_mods = {m["id"]: m for m in (prev.get("modules") or []) if m.get("id")}
+    new_mods = {m["id"]: m for m in (cur.get("modules") or []) if m.get("id")}
+    reader_changes = ((cur.get("reader") or {}).get("changes") or {})
+    repair = cur.get("repairReview") or {}
+    if repair.get("baseline") != base or repair.get("version") != version:
+        repair = {}
+
+    highlights = []
+    changed_total = 0
+    for mid in sorted(old_mods.keys() | new_mods.keys()):
+        a, b = old_mods.get(mid, {}), new_mods.get(mid, {})
+        before, after = a.get("score"), b.get("score")
+        score_changed = (before is not None and after is not None and before != after)
+        content_changed = (not a) or (not b) or (a.get("contentHash") != b.get("contentHash"))
+        findings_changed = (a.get("findings") or []) != (b.get("findings") or [])
+        if not (score_changed or content_changed or findings_changed):
+            continue
+        changed_total += 1
+        note = reader_changes.get(mid) or {}
+        ev = (repair.get("modules") or {}).get(mid) or {}
+        what = note.get("what") or ""
+        why = note.get("why") or repair.get("rootCause") or ""
+        result = note.get("result") or (ev.get("afterBasis") or {}).get("reason") or ""
+        proof = note.get("proof") or (ev.get("afterBasis") or {}).get("regression") or ""
+        kind = "新增" if not a else ("移除" if not b else ("内容修改" if content_changed else "复评调分"))
+        diff = (after - before) if (before is not None and after is not None) else None
+        highlights.append({
+            "id": mid,
+            "name": b.get("label") or a.get("label") or mid,
+            "kind": kind,
+            "before": before,
+            "after": after,
+            "diff": diff,
+            "scoreChanged": score_changed,
+            "findingsChanged": findings_changed,
+            "what": what,
+            "why": why,
+            "result": result,
+            "proof": proof,
+        })
+    highlights.sort(key=lambda r: (
+        0 if r["scoreChanged"] else 1,
+        0 if r["findingsChanged"] else 1,
+        -(abs(r["diff"]) if r["diff"] is not None else 0),
+        r["id"],
+    ))
+    old_extent = ((prev.get("reader") or {}).get("fit") or {}).get("extent")
+    new_extent = ((cur.get("reader") or {}).get("fit") or {}).get("extent")
+    arch_shift = {"from": old_extent, "to": new_extent} if (old_extent and new_extent and old_extent != new_extent) else None
+    primary = highlights[0] if highlights else None
+    tag = ""
+    if arch_shift:
+        tag = f'架构收敛（{arch_shift["to"]}）'
+    elif primary:
+        if primary["diff"] is not None and primary["diff"] != 0:
+            sign = "+" if primary["diff"] > 0 else ""
+            tag = f'{primary["name"]} {primary["before"]}→{primary["after"]} ({sign}{primary["diff"]})'
+        else:
+            tag = f'{primary["name"]}（{primary["kind"]}）'
+        if len(highlights) > 1:
+            tag += f" 等{len(highlights)}项"
+    return {
+        "version": version,
+        "baseline": base,
+        "createdAt": created_at,
+        "summaryTag": tag,
+        "archShift": arch_shift,
+        "totalChanged": changed_total,
+        "highlights": highlights[:12],
+    }
+
+
+def _reader_template_stamp():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    h = sha256()
+    for path in [*(assets / name for name in ("template.html", "overview.html", "overview.js")),
+                 Path(__file__), Path(__file__).with_name("reader.py")]:
+        h.update(path.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def _ensure_projected_view(versions_root, version, views_dir, stamp):
+    """以只读方式将旧留版投影为最新 5 步视图缓存到 .site-views/，绝不改任何归档文件。"""
+    marker = f"<!-- site-view-stamp:{stamp} -->"
+    out = Path(views_dir) / f"{version}.html"
+    if out.is_file():
+        try:
+            head = out.read_text("utf-8", errors="ignore")[:128]
+            if marker in head:
+                return f".site-views/{version}.html"
+        except OSError:
+            pass
+    folder = Path(versions_root) / version
+    rendered = project_archive(folder)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(marker + "\n" + rendered, encoding="utf-8")
+    return f".site-views/{version}.html"
+
+
+def render_site(index, live_html, project_name='架构审查', versions_root=None, *, embedded_pages=None):
+    """Version browser over the live page and immutable archived HTML (unified 5-step view)."""
+    options = ['<option value="current">当前工作视图（最新）</option>']
+    legacy = dict(embedded_pages or {})
+    projected = {}
+    change_notes = {}
+    state_cache = {}
+    vroot_path = Path(versions_root) if versions_root else None
+    views_dir = (vroot_path.parent / ".site-views") if vroot_path else None
+    stamp = _reader_template_stamp() if vroot_path else ""
+
     for entry in reversed(index["versions"]):
         version = entry["version"]
         if re.fullmatch(r"audit-v[0-9]+", version):
-            if versions_root:
-                folder = Path(versions_root) / version
+            if vroot_path and version not in legacy:
+                folder = vroot_path / version
                 page = folder / "codemap.html"
                 current = False
                 if page.is_file():
                     with page.open("rb") as handle:
-                        current = b'data-reader="four"' in handle.read(2048)
+                        current = b'data-reader-layout="focus"' in handle.read(2048)
                 if not current:
-                    legacy[version] = project_archive(folder)
+                    if views_dir is not None:
+                        try:
+                            projected[version] = _ensure_projected_view(vroot_path, version, views_dir, stamp)
+                        except OSError:
+                            legacy[version] = project_archive(folder)
+                    else:
+                        legacy[version] = project_archive(folder)
+                meta = _build_version_change_meta(vroot_path, version, state_cache)
+                if meta:
+                    change_notes[version] = meta
             prefix = "V" + str(int(version.split("-v")[1]))
             title = "首次审查" if entry == index["versions"][0] else "修复复评" if entry.get("repairToken") else "增量审查"
-            label = prefix + " · " + title + ("（最新）" if version == index.get("latestVersion") else "")
-            options.append(f'<option value="{version}">{label}</option>')
+            tag = (change_notes.get(version) or {}).get("summaryTag") or ""
+            tail = (" · " + tag) if (tag and tag != "首次审查") else ""
+            label = prefix + " · " + title + tail + ("（最新）" if version == index.get("latestVersion") else "")
+            options.append(f'<option value="{version}">{escape(label)}</option>')
+
+    active_ver = index.get("activeVersion") or index.get("latestVersion") or ""
     live = quote(live_html.replace(os.sep, "/"))
-    return """<!doctype html>
-<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>架构审查版本</title>
-<style>
-body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);font:14px system-ui;color:#172033;background:#f4f7fb}
-nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;width:min(850px,92%);margin:auto;padding:12px 0;border-bottom:1px solid #d8e1ef}
-body{background:white;font-family:"Microsoft YaHei",sans-serif;color:#172e3a}
-strong{font-size:17px;overflow-wrap:anywhere}label{margin-left:auto}select{max-width:72%}
-select{font:inherit;border:1px solid #a9b9d2;border-radius:5px;background:white;padding:5px;color:inherit}
-iframe{width:100%;height:100%;border:0}
-</style>
-<nav><strong>""" + escape(str(project_name)) + """ · 架构审查</strong><label for="audit-version">查看版本</label><select id="audit-version">""" + "".join(options) + """</select></nav>
-<iframe id="audit-page" title="架构审查"></iframe>
-<script>
-const picker=document.getElementById("audit-version"), page=document.getElementById("audit-page");
-function selectVersion(){
-  const version=location.hash.slice(1);
-  picker.value=[...picker.options].some(option=>option.value===version)?version:"current";
-  const target=picker.value==="current"?""" + json.dumps(live) + """:`versions/${picker.value}/codemap.html`;
-  const legacy=""" + json.dumps(legacy, ensure_ascii=False).replace("<", "\\u003c") + """;
-  if(Object.hasOwn(legacy,picker.value))page.srcdoc=legacy[picker.value];
-  else{page.src=new URL(target,document.baseURI).href;page.removeAttribute("srcdoc");}
-}
-picker.onchange=()=>{location.hash=picker.value;};
-window.addEventListener("message",e=>{
-  if(e.source===page.contentWindow && [...picker.options].some(o=>o.value===e.data?.baseline))
-    location.hash=e.data.baseline;
-});
-window.addEventListener("hashchange",selectVersion);
-selectVersion();
-</script></html>
-"""
+    live_target = live
+    if vroot_path and active_ver in projected:
+        live_file = vroot_path.parent / live_html
+        live_is_new = False
+        if live_file.is_file():
+            try:
+                with live_file.open("rb") as handle:
+                    live_is_new = b'data-reader-layout="focus"' in handle.read(2048)
+            except OSError:
+                pass
+        if not live_is_new:
+            live_target = projected[active_ver]
+
+    shell_path = Path(__file__).resolve().parents[1] / "assets" / "version_shell.html"
+    tpl = shell_path.read_text(encoding="utf-8")
+    return (
+        tpl.replace("__PROJECT_NAME__", escape(str(project_name)))
+        .replace("__OPTIONS__", "".join(options))
+        .replace("__PROJECTED_JSON__", json.dumps(projected, ensure_ascii=False).replace("<", "\\u003c"))
+        .replace("__LEGACY_JSON__", json.dumps(legacy, ensure_ascii=False).replace("<", "\\u003c"))
+        .replace("__LIVE_TARGET_JSON__", json.dumps(live_target))
+    )
 
 
 def project_archive(folder):
@@ -290,11 +435,17 @@ def project_archive(folder):
                        load_standard(path), path)
 
 
-def render_html(state, template, standard=None, state_path=None):
+def render_html(state, template, standard=None, state_path=None, *, demo_performance=None):
     lenses, dimensions, version, delta = normalize_architecture(state)
     clean_themes, legacy_cov = split_report_themes(state.get("reportThemes", []))
     ledger = state.get("maintenanceLedger") or build_maintenance_ledger(state_path, state)
     overview = project(state, state_path)
+    baseline = version and version.get("baseline")
+    overview["performance"] = report_performance(overview["performance"], baseline)
+    if demo_performance is not None:
+        if not baseline or demo_performance.get("mode") != "simulated":
+            raise ValueError("合成性能演示仅用于隔离的对照页面")
+        overview["performance"] = performance({"performance": demo_performance})
     marks, freshness = overview.pop("marks"), overview.pop("freshness")
     mod_views = []
     for m in state.get("modules", []):
@@ -318,7 +469,7 @@ def render_html(state, template, standard=None, state_path=None):
         "architectureLenses": lenses,
         "architectureDimensions": dimensions,
         "auditVersion": version,
-        "auditDelta": delta,
+        "auditDelta": delta if baseline else None,
         "repairReview": state.get("repairReview"),
         "maintenanceLedger": ledger,
         "standard": standard,
@@ -491,6 +642,21 @@ def render_md(state, state_path=None):
             out.append(f"- **{m['label']}**{fid} · `{f['loc']}` — {f['text']}")
         out.append("")
 
+    report, _ = review(state)
+    runtime = report_performance(performance(report), (state.get("auditVersion") or {}).get("baseline"))
+    if runtime:
+        out.append("## 项目运行性能\n" if lang_zh else "## Project runtime performance\n")
+        out.extend("- " + line for line in runtime["lines"])
+        out.append("")
+    if any("occurrence" in row for row in report.get("plans", {}).values()):
+        out.append("## 逐项发生概率与防御决定\n" if lang_zh else "## Issue occurrence and defense decisions\n")
+        for row in issue_list(state, report):
+            probability = row["occurrence"]
+            if probability:
+                out.append(f"- **{row['name']} · {row['problem']}** · {probability['result']}")
+                out.extend("  - " + line for line in probability["verdict"] + probability["details"])
+        out.append("")
+
     # cross-cutting themes (legacy per-module Review coverage notes stripped for clarity)
     clean_themes, _ = split_report_themes(state.get("reportThemes", []))
     if clean_themes:
@@ -503,14 +669,43 @@ def render_md(state, state_path=None):
     return "\n".join(out) + "\n"
 
 
+def refresh_site(codemap_dir):
+    """仅只读刷新 audit-site.html 与 .site-views/，零改动任何不可变历史归档与活动 codemap.html。"""
+    codemap = Path(codemap_dir).resolve()
+    versions_root = codemap / "versions"
+    index_path = versions_root / "index.json"
+    if not index_path.is_file():
+        raise FileNotFoundError(f"index.json not found under {versions_root}")
+    index = json.loads(index_path.read_text("utf-8-sig"))
+    state_path = codemap / "modules.json"
+    project_name = "架构审查"
+    live_html = "codemap.html"
+    if state_path.is_file():
+        st = json.loads(state_path.read_text("utf-8-sig"))
+        project_name = (st.get("meta") or {}).get("project") or project_name
+        live_html = os.path.relpath(codemap / os.path.basename((st.get("meta") or {}).get("htmlPath") or "codemap.html"), codemap)
+    site_html = render_site(index, live_html, project_name, versions_root=versions_root)
+    site_path = codemap / "audit-site.html"
+    site_path.write_text(site_html, encoding="utf-8")
+    return site_path, len(index.get("versions") or [])
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--state", required=True)
+    ap.add_argument("--state")
     ap.add_argument("--template", default=Path(__file__).resolve().parents[1] / "assets" / "template.html")
     ap.add_argument("--out-html")
-    ap.add_argument("--out-md", required=True)
+    ap.add_argument("--out-md")
     ap.add_argument("--standard", help="path to a custom standard.json (else project override → skill default)")
+    ap.add_argument("--refresh-site", help="only refresh audit-site.html and .site-views under this .codemap dir")
     args = ap.parse_args()
+
+    if args.refresh_site:
+        site_path, vcount = refresh_site(args.refresh_site)
+        print(f"refreshed site ({vcount} versions, archives untouched) -> {site_path}")
+        return
+    if not args.state or not args.out_md:
+        ap.error("--state and --out-md are required unless --refresh-site is specified")
 
     state = json.load(open(args.state, encoding="utf-8"))
     template = open(args.template, encoding="utf-8").read()

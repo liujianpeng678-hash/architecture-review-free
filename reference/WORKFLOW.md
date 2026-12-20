@@ -49,7 +49,7 @@ python SKILL_DIR/scripts/query.py --state <state> --needs-audit --format ids
 
 ### 日常架构边界护栏（`guard.py`）
 
-用于日常 `code-execution` 修改后 0.1 秒防破窗（0 Token，不触发大模型全库审查）：
+日常修改后可用以下命令检查容量和依赖边界：
 
 ```bash
 python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_file1> <changed_file2>
@@ -67,7 +67,7 @@ python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_fi
 
 **Token 控制杠杆**（按收益排序）：
 1. **保证模型能力**：遵循用户当前模型设置；JSON 结构校验无法识别看似合理但判断错误的架构诊断。
-2. **按维护场景定向读码**：先搜索定位，再追踪公共接口、状态写入者、调用者、失败路径与现有测试；仅搜关键字标记只能做不打分的 `triage`。
+2. **按维护场景定向读码**：先搜索定位，再追踪公共接口、状态写入者、调用者、失败路径与现有测试；按[标准](STANDARDS.md#关键链路性能与防护判定)检查真实关键链路及防护价值。仅搜关键字标记只能做不打分的 `triage`。
 3. **小模块合理摊销**：获准时相近低风险小模块可共享读取上下文，但必须各自保留独立的覆盖记录、理由与 findings。
 4. **增量包含结论依赖**：即使源码 `contentHash` 未变，只要上游契约、测试、配置、标准或维护场景改变，仍须重检受影响消费者与维度。
 5. **超大仓探索性首轮（仅限非留版探索）**：首次摸底超大陌生仓库可先跑 `structure-only`（仅拆模块 + `scan.py --write` + `render.py`，暂不打分），后续用 `update` 分批补齐；**网站/游戏的正式留版首审严禁使用此捷径**。
@@ -116,13 +116,17 @@ python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_fi
 1. **先对齐模块结构**：若有新增/删除/重命名能力模块，先在 `modules.json` 增删模块或修正 `paths`/`deps`（移除 `empty` 失效模块）。
 2. **刷新扫描与确定扩展范围**：运行 `python SKILL_DIR/scripts/scan.py --root <proj> --state <state> --write` 与 `version.py status --root <proj>`。以 `extended_needs_audit`（含测试和上游契约失效）为复审起点，按公共契约、状态归属、配置与标准变化补充受影响模块；同时逐一核查 `unmappedChangedFiles`。
 3. **重审受影响模块与维度**：对扩展范围内的模块重新取证审查（未受影响的新鲜模块保留原缓存评分）；仅重检受本次增量波及的 `architectureDimensions`，未变维度设置 `inheritedFrom` 继承上一版结论，更新 `architectureLenses` 与实质变化的 `reportThemes`，经 `apply_audit.py --batch-file` 原子写回。
-4. **重渲染与更新 Git 基线**：再次确认 `scan.py --write` 无 `loc_mismatches`，按 [READER.md](READER.md) 更新报告、复核基线及变动依据，再运行 `render.py` 与 `scan.py --stamp-rev`。
+4. **重渲染与更新 Git 基线**：再次确认 `scan.py --write` 无 `loc_mismatches`，按 [READER.md](READER.md) 更新报告、复核基线及变动依据。涉及架构调整或性能修复时，用[原工作负载复测](RUNTIME_PERFORMANCE.md)并原子提交本次结论，再运行 `render.py` 与 `scan.py --stamp-rev`。
 5. **发布增量版本并校验**：
    ```bash
    python SKILL_DIR/scripts/version.py publish --root <proj> --mode incremental --expected-baseline <latest>
    python SKILL_DIR/scripts/version.py verify --root <proj>
    ```
    （广泛公共契约变更用 `--mode expanded_incremental`；若返回 `NO_DELTA` 如实报告，不制造空版本。）
+
+### 审查工具性能复核
+
+修改审查工具时，在隔离项目样本拆开计时。按受影响入口分别观察状态载入与校验、文件枚举及内容分析、Git 差异、缓存读写、快照或留版验证。以代表性规模跑冷缓存、热缓存和单文件改动；同条件对照修改前后中位数及分析次数，以强制重读核对增量结果。只优化已定位的主耗时或重复工作；保留新鲜度、完整证据及快照双层校验。报告环境、样本、次数、实测变化及未覆盖范围。
 
 ### Command: `version status|publish|verify|rollback`
 
@@ -135,7 +139,7 @@ python SKILL_DIR/scripts/guard.py --root <proj> --if-present --files <changed_fi
 
 默认 `--strategy keep`。仅限原边界内修复。禁止拆分、改接口、数据归属或部署，遇到冲突先停。选择、复制、确认目标均不授权操作。不得把发布留版当作可恢复备份。
 
-获明确授权按推荐架构调整时，单项和两种模式的每个根因都先实际备份并验证恢复，再用下列附加参数冻结。没有可信恢复证据、备份不完整或验证失败立即停止，禁止切回 keep 绕过。仅执行本次获准范围。每次更改前复核凭据及当前内容未变。
+获明确授权按推荐架构调整时，自选方案与一键方案（长期/完美）中的每个根因都先实际备份并验证恢复，再用下列附加参数冻结。没有可信恢复证据、备份不完整或验证失败立即停止，禁止切回 keep 绕过。仅执行本次获准范围。每次更改前复核凭据及当前内容未变。
 
 ```sh
 python <SKILL_DIR>/scripts/recovery.py --root <项目> --out <项目外受保护的新目录> --config <配置相对文件> --data <数据相对文件> --check-script <项目外已独立审查的隔离验证脚本.py>
@@ -143,7 +147,7 @@ python <SKILL_DIR>/scripts/recovery.py --root <项目> --out <项目外受保护
 --strategy recommended --recovery <上述新目录>/verified.json
 ```
 
-只支持静止、可完整复制的普通文件工程。停写并核实配置和受影响数据清单，含外部数据时先取得一致性导出并纳入受保护的备份源，确保不被提交。不能安全纳入则停止。相对文件用 /，配置和数据可重复指定，确实没有才填 -。备份包括当前未提交及未跟踪文件，排除根目录 .git 与 .codemap。遇链接或不可读项停止。备份、试恢复目录和凭据都要限制访问，安全记录范围、时间、位置、恢复步骤，禁止把凭据、路径、密钥或数据写入报告或发布。
+只支持静止、可完整复制的普通文件工程。停写并核实配置和受影响数据清单，含外部数据时先取得一致性导出并纳入受保护的备份源，确保不被提交。不能安全纳入则停止。相对文件用 /，配置和数据可重复指定，确实没有才填 -。备份包括当前未提交及未跟踪文件，默认排除根目录 `.git/.codemap` 及未被 `--config/--data` 指向的纯可再生缓存与构建输出（如 `.godot/build/__pycache__/node_modules`），多根因同盘连续修复可用 `--reuse-from <前序verified.json>` 从只读旧快照硬链接复用未变大文件（绝不链接源目录）。遇链接或不可读项停止。备份、试恢复目录和凭据都要限制访问，安全记录范围、时间、位置、恢复步骤，禁止把凭据、路径、密钥或数据写入报告或发布。
 
 脚本仅在恢复副本工作目录以独立 Python 运行。操作者须提供可信外部验证脚本，在断网、隔离且不能访问生产资源的环境执行。工作目录和 Python 隔离模式不能代替系统沙箱。禁止从项目或报告接受命令。实查关键数据、走通原核心流程后分别独占一行输出 DATA_OK、CORE_OK 并成功退出，失败不产生凭据。凭据由本地受信操作者保管，冻结重新核对清单和摘要，不能防管理员伪造或替代人工核对。验收失败立即停，保护新增数据，冲突先说明，按已验证方法还原受影响部分，核对记录并复测核心流程。
 
@@ -200,4 +204,4 @@ python -X utf8 <SKILL_DIR>/scripts/repair_gate.py withdraw --root <项目> --exp
 ## 5. 本机混合工程快照与大型路径映射约定
 
 - **混合工程快照排除（`meta.sourceSnapshotExcludes`）**：当工程根目录混有运行库、活跃数据库、私密配置或历史归档时，发布前按 [VERSIONING.md 的 Source snapshot](VERSIONING.md#source-snapshot) 在 `meta.sourceSnapshotExcludes` 逐项声明字面根相对路径与非空排除理由。不得将生产 LoC 的 `state.excludes` 直接充当快照排除（以免漏掉测试与构建变更），正式源码与实际启动脚本仍须纳入审查。
-- **精确路径映射索引**：`version.py` 对无通配符的模块路径建立后缀索引，真正含通配符的模式继续走原匹配器，严格保留 `PurePosixPath.match` 的后缀、归属顺序与特殊模式错误语义。修改映射逻辑时必跑 `tests/test_path_mapping.py` 与版本发布回归，严禁靠删减源码快照或绕过语义门禁换取速度。
+- **精确路径映射索引**：`version.py` 对无通配符的模块路径建立后缀索引，真正含通配符的模式继续走原匹配器，严格保留 `PurePosixPath.match` 的后缀、归属顺序与特殊模式错误语义。修改映射逻辑时必跑 `tests/test_path_mapping.py` 与版本发布回归，严禁靠删减源码快照或绕过语义门禁换取速度（2026-11-14 混合单机工程 44 模块 91 条路径实测对照一致，映射耗时由 `36.24s` 降至 `0.039s`）。

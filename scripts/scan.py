@@ -90,6 +90,8 @@ def git_changes_since(root, since):
     if not head:
         return None  # not a git repo
     info = {"head": head, "since": since}
+    if since == head:
+        return {**info, "commits": [], "files": []}
     if not since or git(root, "rev-parse", "--verify", "--quiet", since + "^{commit}") is None:
         info["commits"], info["files"] = None, None   # no/unknown baseline → diff everything
         return info

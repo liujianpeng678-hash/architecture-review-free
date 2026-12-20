@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PROJECT_NAME__ · 架构审查</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);font:14px "Microsoft YaHei",system-ui,sans-serif;color:#172e3a;background:#f6f8fa}
+header.site-bar{background:#fff;border-bottom:1px solid #d8e1ef}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:min(920px,95%);margin:auto;padding:9px 0}
+nav strong{font-size:15.5px;overflow-wrap:anywhere}
+nav label{margin-left:auto;color:#536671;font-size:13px}
+nav select{font:inherit;font-size:13.5px;font-weight:600;border:1px solid #b5c6d6;border-radius:7px;background:#fff;padding:5px 9px;color:inherit;max-width:min(480px,74vw)}
+nav button{font:inherit;font-size:13px;font-weight:600;border:1px solid #c6d4e5;border-radius:7px;background:#fff;padding:5px 11px;color:#172e3a;cursor:pointer}
+nav button:hover:not(:disabled){border-color:#086756;color:#086756;background:#eef7f5}
+nav button:disabled{opacity:.4;cursor:default}
+iframe{width:100%;height:100%;border:0;background:#f6f8fa}
+[hidden]{display:none!important}
+.pages{display:grid;min-height:0}
+.pages.compare{grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#b4c9c1}
+#btn-compare[aria-pressed="true"]{background:#e2f3e9;border-color:#0c664e;color:#0c543f}
+@media(max-width:700px){
+  nav strong{width:100%}
+  nav label{margin-left:0}
+  nav select{max-width:65vw}
+  .pages.compare{grid-template-columns:minmax(0,1fr);grid-template-rows:repeat(2,minmax(0,1fr))}
+}
+</style>
+<header class="site-bar"><nav><strong>审查版本</strong><label for="audit-version">查看历史</label><select id="audit-version">__OPTIONS__</select><button id="btn-prev" type="button">上一版</button><button id="btn-next" type="button">下一版</button><button id="btn-compare" type="button" aria-pressed="false" disabled>与基线对照</button></nav></header>
+<div class="pages" id="pages">
+  <iframe id="audit-base" title="对照基线" hidden></iframe>
+  <iframe id="audit-page" title="所选审查版本"></iframe>
+</div>
+<script>
+const picker=document.getElementById("audit-version"), page=document.getElementById("audit-page");
+const btnPrev=document.getElementById("btn-prev"), btnNext=document.getElementById("btn-next");
+const comparison=document.getElementById("audit-base"), compareButton=document.getElementById("btn-compare");
+const PROJECTED=__PROJECTED_JSON__;
+const LEGACY=__LEGACY_JSON__;
+let baseline=null, step="changes";
+const hasVersion=id=>[...picker.options].some(option=>option.value===id);
+const sendStep=frame=>frame.contentWindow.postMessage({readerStep:step},"*");
+function updateNavButtons(){
+  const idx=picker.selectedIndex;
+  btnNext.disabled=idx<=0;
+  btnPrev.disabled=idx<0||idx>=picker.options.length-1;
+}
+function loadVersion(frame,val){
+  if(Object.hasOwn(LEGACY,val)){
+    frame.srcdoc=LEGACY[val];
+    return;
+  }
+  const target=val==="current"?__LIVE_TARGET_JSON__:(Object.hasOwn(PROJECTED,val)?PROJECTED[val]:`versions/${val}/codemap.html`);
+  frame.src=new URL(target,document.baseURI).href;
+  frame.removeAttribute("srcdoc");
+}
+function setComparison(open){
+  comparison.hidden=!open;
+  document.getElementById("pages").classList.toggle("compare",open);
+  compareButton.setAttribute("aria-pressed",String(open));
+  compareButton.textContent=open?"退出对照":"与基线对照";
+  if(open)loadVersion(comparison,baseline);
+}
+function selectVersion(){
+  const version=location.hash.slice(1);
+  picker.value=hasVersion(version)?version:"current";
+  baseline=null;
+  compareButton.disabled=true;
+  setComparison(false);
+  updateNavButtons();
+  loadVersion(page,picker.value);
+}
+picker.onchange=()=>{location.hash=picker.value;};
+btnPrev.onclick=()=>{if(picker.selectedIndex<picker.options.length-1){picker.selectedIndex+=1;location.hash=picker.value;}};
+btnNext.onclick=()=>{if(picker.selectedIndex>0){picker.selectedIndex-=1;location.hash=picker.value;}};
+compareButton.onclick=()=>setComparison(comparison.hidden);
+window.addEventListener("message",e=>{
+  const primary=e.source===page.contentWindow;
+  if(!primary&&(comparison.hidden||e.source!==comparison.contentWindow))return;
+  if(e.data?.readerReady){
+    if(primary){
+      baseline=hasVersion(e.data.readerBaseline)?e.data.readerBaseline:null;
+      compareButton.disabled=!baseline;
+    }
+    sendStep(primary?page:comparison);
+  }
+  if(typeof e.data?.readerStep==="string"){
+    step=e.data.readerStep;
+    if(!comparison.hidden)sendStep(primary?comparison:page);
+  }
+  if(primary&&hasVersion(e.data?.baseline))location.hash=e.data.baseline;
+});
+window.addEventListener("hashchange",selectVersion);
+selectVersion();
+</script></html>

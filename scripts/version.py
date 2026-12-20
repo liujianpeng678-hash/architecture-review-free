@@ -43,371 +43,50 @@ from ledger import build_maintenance_ledger, issue_delta, issue_records
 from repair_proof import progress, validate_bundle
 from repair_gate import (PENDING_FILE, protected_aggregate_history, validate_repair,
                          withdrawn_freezes)
+from version_snapshot import (
+    SCHEMA_VERSION,
+    SENSITIVE_NAMES,
+    SENSITIVE_SUFFIXES,
+    SNAPSHOT_CACHE_SCHEMA,
+    SOURCE_EXCLUDES,
+    SOURCE_FILE_EXCLUDES,
+    VERSION_RE,
+    _load_snapshot_cache,
+    _save_snapshot_cache,
+    _snapshot_cache_path,
+    architecture_state_view,
+    codemap_paths,
+    collect_source_snapshot,
+    detect_project_type,
+    exact_audit_outputs,
+    fail,
+    is_sensitive,
+    latest_paths,
+    load_index,
+    normalize_rel,
+    now_iso,
+    output_paths,
+    path_excluded,
+    project_snapshot_excludes,
+    read_json,
+    rel_if_inside,
+    semantic_manifest_summary,
+    sha256_file,
+    snapshot_delta,
+    snapshot_fingerprint,
+    stable_json_hash,
+    write_json,
+    write_json_atomic,
+)
+from version_verify import (
+    markdown_archive,
+    verify_repository as _verify_repository,
+    verify_retained_semantics,
+    verify_snapshot,
+)
 
-SCHEMA_VERSION = STATE_SCHEMA_VERSION
 TOOL_VERSION = "2.3"
-SNAPSHOT_CACHE_SCHEMA = 1
-VERSION_RE = re.compile(r"^audit-v(\d{4})$")
 MODES = {"full", "incremental", "expanded_incremental"}
-
-SOURCE_EXCLUDES = (
-    "/.codemap/", "/.git/", "/.svn/", "/.hg/", "/.idea/", "/.vs/",
-    "/.codegraph/", "/.codex-tmp/", "/.codex-local-history/", "/.task-trash/",
-    "/node_modules/", "/vendor/", "/third_party/", "/external/",
-    "/.venv/", "/venv/", "/__pycache__/", "/.pytest_cache/",
-    "/dist/", "/build/", "/out/", "/output/", "/target/", "/bin/",
-    "/obj/", "/coverage/", "/.next/", "/.nuxt/", "/.godot/",
-    "/library/", "/temp/", "/logs/", "/qa_screenshots/",
-)
-SOURCE_FILE_EXCLUDES = (
-    ".pyc", ".pyo", ".tmp", ".temp", ".log", ".cache", ".swp", ".swo",
-    ".ds_store", "thumbs.db", ".bak", "~",
-)
-SENSITIVE_NAMES = {
-    ".env", ".env.local", ".env.production", ".env.development",
-    "credentials.json", "service-account.json", "id_rsa", "id_ed25519",
-}
-SENSITIVE_SUFFIXES = {".pem", ".p12", ".pfx", ".key"}
-
-
-def now_iso():
-    return datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
-
-
-def fail(message):
-    raise SystemExit("version: ERROR — " + message)
-
-
-def read_json(path):
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def write_json(path, value):
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(value, f, ensure_ascii=False, indent=2, sort_keys=True)
-        f.write("\n")
-
-
-def write_json_atomic(path, value):
-    path = os.path.abspath(path)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-index-", suffix=".json", dir=os.path.dirname(path))
-    os.close(fd)
-    try:
-        write_json(tmp, value)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def stable_json_hash(value):
-    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
-
-
-def architecture_state_view(state):
-    """Drop volatile scan/render metadata before deciding whether an audit changed."""
-    meta = dict(state.get("meta") or {})
-    for key in ("generatedAt", "rev", "tracked_loc", "tracked_files", "locLine"):
-        meta.pop(key, None)
-    return {
-        "meta": meta,
-        "excludes": state.get("excludes", []),
-        "bands": state.get("bands", []),
-        "spine": state.get("spine", []),
-        "reader": state.get("reader"),
-        "reportThemes": state.get("reportThemes", []),
-        "architectureLenses": state.get("architectureLenses", []),
-        "architectureDimensions": state.get("architectureDimensions", []),
-        "modules": state.get("modules", []),
-    }
-
-
-def normalize_rel(path):
-    value = str(path).replace("\\", "/")
-    while value.startswith("./"):
-        value = value[2:]
-    return value.lstrip("/")
-
-
-def is_sensitive(name):
-    low = name.lower()
-    return low in SENSITIVE_NAMES or any(low.endswith(s) for s in SENSITIVE_SUFFIXES)
-
-
-def path_excluded(rel, is_dir=False, exact_excludes=None):
-    rel = normalize_rel(rel)
-    low = "/" + rel.lower().strip("/") + ("/" if is_dir else "")
-    if any(token in low for token in SOURCE_EXCLUDES):
-        return True
-    if not is_dir:
-        base = os.path.basename(rel).lower()
-        if any(base.endswith(token) for token in SOURCE_FILE_EXCLUDES) or ".bak-" in base:
-            return True
-    return rel in (exact_excludes or set())
-
-
-def snapshot_fingerprint(entries):
-    rows = ["{}:{}:{}".format(e["path"], e["size"], e["sha256"]) for e in entries]
-    return hashlib.sha256("\n".join(rows).encode("utf-8")).hexdigest()
-
-
-def _snapshot_cache_path(codemap):
-    if codemap and os.path.isdir(codemap):
-        return os.path.join(codemap, ".snapshot-cache.json")
-    return None
-
-
-def _load_snapshot_cache(cache_path):
-    if not cache_path or not os.path.isfile(cache_path):
-        return {}
-    try:
-        data = read_json(cache_path)
-    except (OSError, ValueError, TypeError):
-        return {}
-    if not isinstance(data, dict) or data.get("schema") != SNAPSHOT_CACHE_SCHEMA:
-        return {}
-    files = data.get("files")
-    return files if isinstance(files, dict) else {}
-
-
-def _save_snapshot_cache(cache_path, entries_map):
-    if not cache_path or not os.path.isdir(os.path.dirname(cache_path)):
-        return
-    try:
-        write_json_atomic(cache_path, {
-            "schema": SNAPSHOT_CACHE_SCHEMA,
-            "files": entries_map,
-        })
-    except OSError:
-        pass
-
-
-def collect_source_snapshot(root, previous=None, exact_excludes=None,
-                            cache_path=None, use_cache=True):
-    root = os.path.realpath(root)
-    previous_by_path = {e["path"]: e for e in (previous or {}).get("files", [])}
-    disk_cache = _load_snapshot_cache(cache_path) if (use_cache and cache_path) else {}
-    next_cache = {}
-    exact_excludes = {normalize_rel(p) for p in (exact_excludes or set())}
-    entries = []
-    sensitive_skipped = []
-    unreadable = []
-
-    def record_walk_error(error):
-        unreadable.append({"path": normalize_rel(os.path.relpath(error.filename, root)),
-                           "error": str(error)})
-
-    for current, dirs, files in os.walk(root, topdown=True, onerror=record_walk_error, followlinks=False):
-        kept = []
-        for d in dirs:
-            full = os.path.join(current, d)
-            rel = normalize_rel(os.path.relpath(full, root))
-            if os.path.islink(full) or path_excluded(rel, True, exact_excludes):
-                continue
-            kept.append(d)
-        dirs[:] = kept
-
-        for name in files:
-            full = os.path.join(current, name)
-            rel = normalize_rel(os.path.relpath(full, root))
-            if os.path.islink(full) or path_excluded(rel, False, exact_excludes):
-                continue
-            if is_sensitive(name):
-                sensitive_skipped.append(rel)
-                continue
-            try:
-                st = os.stat(full)
-                old = previous_by_path.get(rel)
-                cached = disk_cache.get(rel) if use_cache else None
-                if use_cache and old and old.get("size") == st.st_size and old.get("mtimeNs") == st.st_mtime_ns:
-                    digest = old["sha256"]
-                elif (isinstance(cached, dict)
-                      and cached.get("size") == st.st_size
-                      and cached.get("mtimeNs") == st.st_mtime_ns
-                      and isinstance(cached.get("sha256"), str)):
-                    digest = cached["sha256"]
-                else:
-                    digest = sha256_file(full)
-                entries.append({
-                    "path": rel,
-                    "size": st.st_size,
-                    "mtimeNs": st.st_mtime_ns,
-                    "sha256": digest,
-                })
-                if use_cache and cache_path:
-                    next_cache[rel] = {
-                        "size": st.st_size,
-                        "mtimeNs": st.st_mtime_ns,
-                        "sha256": digest,
-                    }
-            except OSError as exc:
-                unreadable.append({"path": rel, "error": str(exc)})
-
-    if use_cache and cache_path and next_cache != disk_cache:
-        _save_snapshot_cache(cache_path, next_cache)
-
-    entries.sort(key=lambda e: e["path"])
-    return {
-        "schemaVersion": SCHEMA_VERSION,
-        "createdAt": now_iso(),
-        "fileCount": len(entries),
-        "totalBytes": sum(e["size"] for e in entries),
-        "sourceFingerprint": snapshot_fingerprint(entries),
-        "sensitiveSkipped": sorted(sensitive_skipped),
-        "unreadable": unreadable,
-        "files": entries,
-    }
-
-
-def snapshot_delta(previous, current):
-    old = {e["path"]: e for e in (previous or {}).get("files", [])}
-    new = {e["path"]: e for e in current.get("files", [])}
-    added = sorted(set(new) - set(old))
-    removed = sorted(set(old) - set(new))
-    modified = sorted(p for p in set(old) & set(new) if old[p]["sha256"] != new[p]["sha256"])
-    return {
-        "added": added,
-        "removed": removed,
-        "modified": modified,
-        "counts": {
-            "added": len(added),
-            "removed": len(removed),
-            "modified": len(modified),
-            "unchanged": len(set(old) & set(new)) - len(modified),
-        },
-    }
-
-
-def detect_project_type(root):
-    root_path = Path(root)
-    game = (root_path / "project.godot").is_file()
-    game = game or (root_path / "game" / "project.godot").is_file()
-    game = game or bool(list(root_path.glob("*.uproject")))
-    game = game or ((root_path / "Assets").is_dir() and (root_path / "ProjectSettings").is_dir())
-    web = (root_path / ".openai" / "hosting.json").is_file()
-    web = web or (root_path / "index.html").is_file()
-    web = web or any((root_path / n).is_file() for n in (
-        "next.config.js", "next.config.mjs", "vite.config.js", "vite.config.ts",
-        "astro.config.mjs", "svelte.config.js", "nuxt.config.ts",
-    ))
-
-    package = root_path / "package.json"
-    if package.is_file():
-        try:
-            data = read_json(package)
-            deps = set((data.get("dependencies") or {})) | set((data.get("devDependencies") or {}))
-            web = web or bool(deps & {
-                "next", "react", "react-dom", "vue", "svelte", "astro", "vite",
-                "@angular/core", "nuxt", "solid-js",
-            })
-            game = game or bool(deps & {
-                "three", "phaser", "pixi.js", "@pixi/core", "babylonjs", "@babylonjs/core",
-            })
-        except (OSError, ValueError, TypeError):
-            pass
-
-    return "hybrid" if web and game else "website" if web else "game" if game else "unknown"
-
-
-def codemap_paths(root, state_arg=None):
-    root = os.path.realpath(root)
-    codemap = os.path.join(root, ".codemap")
-    state_path = os.path.abspath(state_arg) if state_arg else os.path.join(codemap, "modules.json")
-    return root, codemap, state_path
-
-
-def output_paths(root, state_path, state):
-    meta = state.get("meta") or {}
-
-    def resolve(value, default):
-        value = value or default
-        return value if os.path.isabs(value) else os.path.join(root, value)
-
-    return (
-        os.path.abspath(resolve(meta.get("htmlPath"), ".codemap/codemap.html")),
-        os.path.abspath(resolve(meta.get("mdPath"), ".codemap/codemap.md")),
-    )
-
-
-def rel_if_inside(path, root):
-    try:
-        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
-    except ValueError:
-        return None
-    if rel == ".." or rel.startswith(".." + os.sep):
-        return None
-    return normalize_rel(rel)
-
-
-def exact_audit_outputs(root, state_path, html_path, md_path):
-    out = set()
-    for p in (state_path, state_path + ".audit-state.lock", html_path, md_path):
-        rel = rel_if_inside(p, root)
-        if rel:
-            out.add(rel)
-    return out
-
-
-def project_snapshot_excludes(state):
-    """读取有理由的根相对排除项；不复用排除测试的生产LoC规则。"""
-    configured = (state.get("meta") or {}).get("sourceSnapshotExcludes", [])
-    if not isinstance(configured, list):
-        fail("meta.sourceSnapshotExcludes must be a list")
-    excluded = set()
-    for item in configured:
-        if not isinstance(item, dict):
-            fail("each sourceSnapshotExcludes item needs path and reason")
-        raw, reason = item.get("path"), item.get("reason")
-        if not isinstance(raw, str) or not isinstance(reason, str) or not reason.strip():
-            fail("each sourceSnapshotExcludes item needs a path and nonempty reason")
-        raw = raw.replace("\\", "/")
-        parts = raw.split("/")
-        if (not raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw)
-                or any(part in ("", ".", "..") for part in parts)
-                or any(c in raw for c in "*?[]\x00")):
-            fail("sourceSnapshotExcludes paths must be literal root-relative files or directories")
-        excluded.add(raw)
-    return excluded
-
-
-def load_index(versions_root):
-    path = os.path.join(versions_root, "index.json")
-    if not os.path.isfile(path):
-        return {"schemaVersion": SCHEMA_VERSION, "latestVersion": None,
-                "activeVersion": None, "versions": [], "rollbacks": []}
-    data = read_json(path)
-    try:
-        schema = AuditSchemaRegistry().detect_schema(data)
-    except AuditContractError as exc:
-        fail(format_contract_error(exc))
-    if schema != SCHEMA_VERSION:
-        fail("unsupported versions/index.json schemaVersion: {}".format(schema))
-    if not isinstance(data.get("versions"), list):
-        fail("invalid versions/index.json: versions must be an array")
-    data["schemaVersion"] = SCHEMA_VERSION
-    data.setdefault("activeVersion", data.get("latestVersion"))
-    data.setdefault("rollbacks", [])
-    return data
-
-
-def latest_paths(versions_root, index):
-    version = index.get("latestVersion")
-    if not version:
-        return None, None, None
-    base = os.path.join(versions_root, version)
-    return base, os.path.join(base, "manifest.json"), os.path.join(base, "source-snapshot.json")
 
 
 def next_version(versions_root, index):
@@ -766,15 +445,6 @@ def load_audit_contract(state_path):
             fail(format_contract_error(exc))
         fail("cannot load effective standard: " + str(exc))
 
-
-def semantic_manifest_summary(receipt):
-    keys = (
-        "receiptVersion", "semanticContractVersion", "stateSchemaVersion",
-        "compatibilityStatus", "semanticValid", "contractFingerprint",
-        "standardFingerprint", "stateFingerprint", "sourceFingerprint",
-        "gateFingerprint", "scopeFingerprint", "receiptFingerprint",
-    )
-    return {key: receipt.get(key) for key in keys}
 
 
 def copy_artifact(src, dst):
@@ -1179,246 +849,9 @@ def cmd_publish(args):
             pass
 
 
-def verify_snapshot(snapshot):
-    entries = snapshot.get("files") or []
-    return snapshot.get("sourceFingerprint") == snapshot_fingerprint(entries)
-
-
-def verify_retained_semantics(base, manifest, version):
-    """Independently verify retained audit meaning, not only retained bytes."""
-    errors = []
-    compatibility = "legacy-contract"
-    modules_path = os.path.join(base, "modules.json")
-    standard_path = os.path.join(base, "standard.json")
-    receipt_path = os.path.join(base, "semantic-receipt.json")
-    if not os.path.isfile(modules_path):
-        return {
-            "version": version, "semanticValid": False,
-            "compatibilityStatus": compatibility,
-            "errors": ["[SEMANTIC_STATE_MISSING] missing retained modules.json"],
-        }
-    if not os.path.isfile(standard_path):
-        return {
-            "version": version, "semanticValid": False,
-            "compatibilityStatus": compatibility,
-            "errors": ["[SEMANTIC_STANDARD_MISSING] missing retained standard.json"],
-        }
-    try:
-        state = read_json(modules_path)
-        standard = read_json(standard_path)
-        retained = AuditSchemaRegistry().read_retained(state)
-        contract = AuditContract(standard)
-        contract.validate_publishable_state(retained["document"])
-        compatibility = retained["compatibilityStatus"]
-    except (OSError, UnicodeError, ValueError) as exc:
-        detail = format_contract_error(exc) if isinstance(exc, AuditContractError) else str(exc)
-        return {
-            "version": version, "semanticValid": False,
-            "compatibilityStatus": compatibility,
-            "errors": ["[SEMANTIC_STATE_INVALID] " + detail],
-        }
-
-    if os.path.isfile(receipt_path):
-        compatibility = "current-contract"
-        try:
-            receipt = read_json(receipt_path)
-            contract.validate_preflight_receipt(
-                receipt,
-                state,
-                manifest.get("sourceFingerprint"),
-                manifest.get("validationGates") or [],
-                manifest.get("scope") or [],
-                manifest.get("baseVersion"),
-                manifest.get("mode"),
-                manifest.get("projectType"),
-            )
-            summary = semantic_manifest_summary(receipt)
-            if manifest.get("semanticValidation") != summary:
-                errors.append(
-                    "[RECEIPT_MANIFEST_MISMATCH] manifest semanticValidation does not match receipt")
-            if state.get("semanticValidation") != summary:
-                errors.append(
-                    "[RECEIPT_STATE_MISMATCH] retained state semanticValidation does not match receipt")
-        except (OSError, UnicodeError, ValueError) as exc:
-            detail = format_contract_error(exc) if isinstance(exc, AuditContractError) else str(exc)
-            errors.append("[SEMANTIC_RECEIPT_INVALID] " + detail)
-    else:
-        compatibility = "legacy-contract"
-        if manifest.get("semanticValidation") is not None or state.get("semanticValidation") is not None:
-            errors.append("[SEMANTIC_RECEIPT_MISSING] semantic metadata exists without a retained receipt")
-
-    return {
-        "version": version,
-        "semanticValid": not errors,
-        "compatibilityStatus": compatibility,
-        "contractFingerprint": contract.contract_fingerprint_for(retained["schemaVersion"]),
-        "stateFingerprint": contract.state_fingerprint(state),
-        "errors": errors,
-    }
-
-
-def markdown_archive(manifest):
-    # 旧免费版从未保留 HTML。仅此格式无需比对原本不存在的工作页。
-    artifacts = manifest.get("artifacts") or {}
-    return (manifest.get("toolVersion") == "2.1" and manifest.get("schemaVersion") == 1
-            and "codemap.md" in artifacts and "codemap.html" not in artifacts)
-
 
 def verify_repository(root, codemap, state_path, check_live=True):
-    versions_root = os.path.join(codemap, "versions")
-    index = load_index(versions_root)
-    integrity_errors = []
-    semantic_errors = []
-    semantic_versions = []
-    previous_manifest_sha = None
-    listed = []
-
-    for entry in index.get("versions", []):
-        version = entry.get("version")
-        listed.append(version)
-        base = os.path.join(versions_root, str(version))
-        manifest_path = os.path.join(base, "manifest.json")
-        if not os.path.isfile(manifest_path):
-            integrity_errors.append("missing manifest: " + str(version))
-            continue
-        manifest_sha = sha256_file(manifest_path)
-        if manifest_sha != entry.get("manifestSha256"):
-            integrity_errors.append("manifest hash mismatch: " + str(version))
-        try:
-            manifest = read_json(manifest_path)
-        except (OSError, ValueError, TypeError) as exc:
-            integrity_errors.append("cannot read manifest {}: {}".format(version, exc))
-            continue
-        if manifest.get("proofVersion") or entry.get("proofVersion"):
-            try:
-                review = read_json(os.path.join(base, "modules.json"))["repairReview"]
-                bundle = review["proof"]
-                if (manifest.get("proofVersion") != 1 or entry.get("proofVersion") != 1
-                        or review["token"] != entry.get("repairToken") or review["token"] != manifest["repairToken"]
-                        or review["version"] != version or review["baseline"] != listed[-2]
-                        or review["sourceAfter"] != manifest["sourceFingerprint"]
-                        or review["sourceAfter"] != entry["sourceFingerprint"]
-                        or review["acceptance"].keys() != review["issues"].keys()):
-                    raise ValueError("修复索引和留版不一致")
-                run = bundle["run"]
-                pending = {**review, "fixAuthor": run["fixAuthor"],
-                           "run": {"runId": run["runId"], "runSha256": stable_json_hash(run)}}
-                required = bool(review.get("aggregate")) or any(
-                    row.get("severity") == "HIGH" or row.get("status") == "risk"
-                    for row in review["issues"].values())
-                validate_bundle(bundle, pending, review["sourceAfter"], review["acceptance"], required)
-            except (ValueError, KeyError, OSError, TypeError, AttributeError, IndexError) as exc:
-                semantic_errors.append("修复证据不一致 " + str(version) + " " + str(exc))
-        if manifest.get("aggregateParent") != entry.get("aggregateParent"):
-            integrity_errors.append("aggregate parent index mismatch: " + str(version))
-        if manifest.get("version") != version:
-            integrity_errors.append("manifest version mismatch: " + str(version))
-        if manifest.get("baseManifestSha256") != previous_manifest_sha:
-            integrity_errors.append("hash chain mismatch: " + str(version))
-        for name, expected in (manifest.get("artifacts") or {}).items():
-            path = os.path.join(base, name)
-            if not os.path.isfile(path):
-                integrity_errors.append("missing artifact: {}/{}".format(version, name))
-            elif sha256_file(path) != expected:
-                integrity_errors.append("artifact hash mismatch: {}/{}".format(version, name))
-        snapshot_path = os.path.join(base, "source-snapshot.json")
-        if os.path.isfile(snapshot_path) and not verify_snapshot(read_json(snapshot_path)):
-            integrity_errors.append("source snapshot fingerprint mismatch: " + str(version))
-
-        semantic = verify_retained_semantics(base, manifest, version)
-        semantic_versions.append(semantic)
-        for message in semantic["errors"]:
-            semantic_errors.append("semantic validation failed: {}: {}".format(version, message))
-        if semantic["compatibilityStatus"] == "current-contract":
-            if entry.get("semanticValid") is not True:
-                semantic_errors.append(
-                    "semantic validation failed: {}: index semanticValid is not true".format(version))
-            if entry.get("contractFingerprint") != semantic.get("contractFingerprint"):
-                semantic_errors.append(
-                    "semantic validation failed: {}: index contract fingerprint mismatch".format(version))
-        previous_manifest_sha = manifest_sha
-
-    try:
-        protected_aggregate_history(index, versions_root, list(withdrawn_freezes(codemap)))
-    except (ValueError, KeyError, OSError) as exc:
-        semantic_errors.append("aggregate history mismatch: " + str(exc))
-
-    try:
-        progress(index)
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        semantic_errors.append("汇报记录不一致 " + str(exc))
-    dirs = sorted(name for name in os.listdir(versions_root) if VERSION_RE.match(name)) \
-        if os.path.isdir(versions_root) else []
-    if dirs != listed:
-        integrity_errors.append("version directories and index differ")
-    expected_latest = listed[-1] if listed else None
-    if index.get("latestVersion") != expected_latest:
-        integrity_errors.append("latestVersion does not match index tail")
-
-    active = index.get("activeVersion") or expected_latest
-    if active and active not in listed:
-        integrity_errors.append("activeVersion is not present in the version index")
-
-    live_matches_active = None
-    if check_live and active and os.path.isfile(state_path):
-        try:
-            live_state = read_json(state_path)
-            live_html, live_md = output_paths(root, state_path, live_state)
-            active_base = os.path.join(versions_root, active)
-            active_manifest = read_json(os.path.join(active_base, "manifest.json"))
-            pairs = ((state_path, "modules.json"), (live_html, "codemap.html"),
-                     (live_md, "codemap.md"))
-            mismatches = []
-            for live_path, artifact in pairs:
-                if artifact == "codemap.html" and markdown_archive(active_manifest):
-                    continue
-                expected = (active_manifest.get("artifacts") or {}).get(artifact)
-                if not expected or not os.path.isfile(live_path) or sha256_file(live_path) != expected:
-                    mismatches.append(artifact)
-            live_matches_active = not mismatches
-            if mismatches:
-                integrity_errors.append("working audit artifacts do not match activeVersion: "
-                                        + ", ".join(mismatches))
-        except (OSError, ValueError, TypeError) as exc:
-            integrity_errors.append("cannot verify working audit artifacts: " + str(exc))
-
-    current = None
-    if os.path.isfile(state_path):
-        try:
-            ctx = current_context(root, codemap, state_path)
-            delta = ctx["sourceDelta"]["counts"]
-            current = sum(delta[k] for k in ("added", "removed", "modified")) == 0 \
-                and ctx["scan"].get("up_to_date", False)
-        except SystemExit as exc:
-            integrity_errors.append(str(exc))
-
-    compatibility_values = {
-        item.get("compatibilityStatus") for item in semantic_versions
-        if item.get("compatibilityStatus")
-    }
-    if semantic_errors:
-        compatibility_status = "semantic-invalid"
-    elif compatibility_values == {"current-contract"} or not semantic_versions:
-        compatibility_status = "current-contract"
-    elif compatibility_values == {"legacy-contract"}:
-        compatibility_status = "legacy-contract"
-    else:
-        compatibility_status = "mixed-contracts"
-    errors = integrity_errors + semantic_errors
-
-    return {
-        "valid": not errors,
-        "integrityValid": not integrity_errors,
-        "semanticValid": not semantic_errors,
-        "compatibilityStatus": compatibility_status,
-        "versions": semantic_versions,
-        "versionCount": len(listed),
-        "latestVersion": index.get("latestVersion"),
-        "activeVersion": active,
-        "workingAuditMatchesActive": live_matches_active,
-        "currentSourceMatchesLatest": current,
-        "errors": errors,
-    }
+    return _verify_repository(root, codemap, state_path, check_live=check_live, context_provider=current_context)
 
 
 def cmd_verify(args):

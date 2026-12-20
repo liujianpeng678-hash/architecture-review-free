@@ -2,7 +2,7 @@
 """guard.py — fast, deterministic architecture boundary & capacity guard.
 
 Designed for sub-second execution (<0.2s on incremental edits, 0 LLM tokens)
-during daily coding (`code-execution`) as well as pre-audit checks.
+during daily coding as well as pre-audit checks.
 
 Checks:
 1. Explicit boundary rules (`meta.boundaryRules`: forbidden band/module edges).

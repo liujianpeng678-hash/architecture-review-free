@@ -8,10 +8,10 @@ description: "生成并维护代码库模块架构图与质量评分（耦合/�
 围绕真实维护场景（改动成本、故障隔离与恢复能力）评估代码库，维护三项同源产物与不可变审计版本链：
 
 1. **`.codemap/modules.json`**：唯一可变事实源（功能模块划分、路径、依赖、LoC、内容哈希、评分、坏味道与八维度结论）。
-2. **`.codemap/codemap.html`**：核心架构、推荐架构、重要问题、解决方案。专业模式直达原模块图。完整留版后从 `.codemap/audit-site.html` 切换各次报告。
+2. **`.codemap/codemap.html`**：总览、核心架构、推荐架构、重要问题、解决方案。页头可进入和返回专业模式。完整留版后从 `.codemap/audit-site.html` 切换各次报告。
 3. **`.codemap/codemap.md`**：配套专业证据与汇总，默认中文，`meta.lang="en"` 输出英文。
 
-**每次正式审查与复评必读** [四段报告生成协议](reference/READER.md)。先提交原审计，再运行 `reader.py`，实际读取并运用目标与规划技能，按六项证据评估阶段匹配，核对全量拆卸关系、优先问题和所有未解决项的方案，按协议提交后渲染。默认保留架构，冲突即停。按推荐架构调整必须先按治理流程备份并验证恢复。复制和勾选均不授权修复。
+**每次正式审查与复评必读** [四段报告生成协议](reference/READER.md)。先提交原审计，再运行 `reader.py`，按输出的内置目标和规划指引评估，按六项证据评估阶段匹配，核对全量拆卸关系、优先问题和所有未解决项的方案，按协议提交后渲染。默认保留架构，冲突即停。按推荐架构调整必须先按治理流程备份并验证恢复。复制和勾选均不授权修复。
 
 HTML 与 MD 一律由 `render.py` 从 `modules.json` 重新生成，禁止手改。审查后核对中高风险的明确授权。按高风险优先逐根因冻结、修复、复评、验收并即时留版。详见 [授权治理流程](reference/WORKFLOW.md#授权范围内逐根因治理)。
 
@@ -31,10 +31,12 @@ HTML 与 MD 一律由 `render.py` 从 `modules.json` 重新生成，禁止手改
 7. **专业评估不掩盖未知**：`architectureDimensions` 固定八项专业维度，`architectureLenses` 仅作四路汇总；`warning/risk` 必附当前证据，缺证据标 `unknown`（`score: null`），禁止按问题条数折算维度分。
 8. **双层校验与 Schema v2 兼容**：`apply_audit.py` 与 `version.py publish/verify` 共用 `AuditContract`；支持结构化 `reviewMeta`、`finding.id` 跨版老化追踪、`testsHash` 与上游契约失效传导（旧 v1 历史链与无回执快照保持只读 100% 兼容）。交付前 `version.py verify` 须同时通过 `integrityValid` 与 `semanticValid`。
 
+关键链路性能按[运行性能对照](reference/RUNTIME_PERFORMANCE.md)留证。逐项记录有证据的问题的[发生概率和防御决定](reference/OCCURRENCE.md)。报告只展示可核对的实测对照，保留负贡献、不可比项和缺测。
+
 ## 核心脚本速查（`SKILL_DIR` 为本技能目录）
 
 ```bash
-# 0. 日常改码 0.1s 架构边界与 4800 行容量护栏（0 Token，可由 code-execution 自动调用）
+# 0. 日常改码 0.1s 架构边界与 4800 行容量护栏（0 Token，可用于日常边界检查）
 python SKILL_DIR/scripts/guard.py --root <proj> --if-present [--files <changed...>]
 
 # 1. 检查保留版本漂移、缓存状态与跨版老化账本（--no-cache 可强制全读）

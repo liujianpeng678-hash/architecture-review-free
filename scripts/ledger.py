@@ -148,14 +148,19 @@ def issue_delta(previous_state, current_state):
 def _find_versions_dir(state_path):
     if not state_path:
         return None
-    abs_state = os.path.abspath(state_path)
-    state_dir = os.path.dirname(abs_state)
-    cand = os.path.join(state_dir, "versions")
-    if os.path.isdir(cand):
-        return cand
-    parent = os.path.dirname(state_dir)
-    if os.path.basename(parent).lower() == "versions" and os.path.isdir(parent):
-        return parent
+    cur = os.path.dirname(os.path.abspath(state_path))
+    for _ in range(4):
+        if not cur:
+            break
+        cand = os.path.join(cur, "versions")
+        if os.path.isdir(cand):
+            return cand
+        if os.path.basename(cur).lower() == "versions" and os.path.isdir(cur):
+            return cur
+        nxt = os.path.dirname(cur)
+        if nxt == cur:
+            break
+        cur = nxt
     return None
 
 

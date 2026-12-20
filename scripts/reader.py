@@ -9,6 +9,8 @@ from audit_state import test_evidence_stale, dependency_evidence_stale
 from ledger import issue_records, SEV_ORDER, _find_versions_dir
 from repair_gate import risk_level
 from architecture_fit import check_fit, project_fit
+import occurrence
+import runtime_performance
 
 
 def by_id(state):
@@ -24,16 +26,10 @@ def source(state):
 
 
 def skills():
-    root = Path(__file__).resolve().parents[2]
-    fallback = {
-        "goal": "从真实入口、当前操作和结果出发，给出同一场景可逐步比较的目标效果与代价，等待用户明确确认。",
-        "规划skill": "按依赖和风险列范围、步骤、保留功能、验证信号和可恢复退路。未确认只给草案，确认后再细化，授权独立核对。",
+    return {
+        "goal": "未安装，使用内置简版。从真实入口、当前操作和结果出发，给出同一场景可逐步比较的目标效果与代价，等待用户明确确认。",
+        "规划skill": "未安装，使用内置简版。按依赖和风险列范围、步骤、保留功能、验证信号和可恢复退路。未确认只给草案，确认后再细化，授权独立核对。",
     }
-    result = {}
-    for name, rule in fallback.items():
-        path = root / name / "SKILL.md"
-        result[name] = path.read_text(encoding="utf-8-sig") if path.is_file() else "未安装，使用内置简版。" + rule
-    return result
 
 
 def require(ok, path):
@@ -78,7 +74,23 @@ def validate(state, report, writing=False):
                     flow["name"] + ".nodes")
     if writing or "fit" in report:
         check_fit(report.get("fit"), report["flows"])
-    for key, p in report["plans"].items():
+    plans = report["plans"]
+    if "performance" in report:
+        runtime_performance.project(report["performance"], set(risks))
+    requires_occurrence = writing or any(isinstance(p, dict) and "occurrence" in p
+                                         for p in plans.values())
+    for key, p in plans.items():
+        require(isinstance(p, dict), key)
+        if requires_occurrence:
+            try:
+                action = occurrence.project(p.get("occurrence"))["action"]
+            except ValueError as exc:
+                raise ValueError(key + ".occurrence · " + str(exc)) from exc
+            if action in occurrence.NO_REPAIR:
+                require(set(p) <= {"occurrence", "feature", "problem"}, key + ".不追加修复步骤")
+                continue
+            if action == "observe":
+                require(strings(p, "pending"), key + ".pending")
         if strings(p, "pending"):
             continue
         require(strings(p, "feature problem impact proof"), key)
@@ -159,6 +171,8 @@ def issue_list(state, report):
             evidence = "；".join(str(e) if not isinstance(e, dict) else " ".join(
                 str(e.get(k) or "") for k in ("file", "line", "symbol", "description")).strip()
                 for e in dim.get("evidence") or [])
+        probability = occurrence.project(plan["occurrence"]) if "occurrence" in plan else None
+        repair = probability is None or probability["action"] not in occurrence.NO_REPAIR
         gap = plan.get("pending") or ("" if plan and evidence else "证据或方案待补")
         if any(k not in mods or fresh(mods, mods[k]) for k in owners):
             gap = "涉及未评分或过期模块，需先核实"
@@ -168,7 +182,9 @@ def issue_list(state, report):
         name = plan.get("feature") or mods.get(mid, {}).get("label") or mid or record.get("dimensionId")
         rows.append(dict(key=key, name=name, severity=level, evidence=evidence,
                          problem=plan.get("problem") or record.get("text") or record.get("summary"),
-                         gap=gap, plan={} if gap else plan))
+                         gap=gap, plan={} if gap or not repair else
+                         {k: v for k, v in plan.items() if k != "occurrence"},
+                         occurrence=probability, repair=repair))
     def priority(row):
         p = row["plan"]
         return (-p.get("relevance", 0), -p.get("harm", 0), p.get("cost", 0),
@@ -219,8 +235,11 @@ def changes(state, path, report, marks):
                       and all(a.get(k) == b.get(k) for k in ("paths", "path", "excludes"))
                       and (left.get("scoreBasis") or {}).get("rubric")
                       == (right.get("scoreBasis") or {}).get("rubric") is not None)
-        row = dict(name=b.get("label") or a.get("label") or mid, kind=kind,
+        row = dict(id=mid, name=b.get("label") or a.get("label") or mid, kind=kind,
                    before=before, after=after, diff=after-before if comparable else None,
+                   scoreChanged=(before is not None and after is not None and before != after),
+                   contentChanged=(not a) or (not b) or (a.get("contentHash") != b.get("contentHash")),
+                   findingsChanged=(a.get("findings") or []) != (b.get("findings") or []),
                    was=d1.get("detail", "未纳入"), now=d2.get("detail", "未纳入"))
         if evidence:
             proofs = repair.get("acceptance", {}).values()
@@ -233,6 +252,21 @@ def changes(state, path, report, marks):
     return rows
 
 
+def baseline_fit_extent(state, path):
+    version = state.get("auditVersion") or {}
+    base = version.get("baseline")
+    if not base or not re.fullmatch(r"audit-v[0-9]+", str(base)):
+        return None
+    root = _find_versions_dir(path)
+    if not root:
+        return None
+    try:
+        previous = json.loads((Path(root) / base / "modules.json").read_text("utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return ((previous.get("reader") or {}).get("fit") or {}).get("extent")
+
+
 def project(state, path):
     report, warning = review(state)
     marks = boundaries(state, report)
@@ -240,8 +274,34 @@ def project(state, path):
     return dict(goal=report.get("goal"), summary=report.get("summary"),
                 flows=report.get("flows", []), warning=warning,
                 fit=project_fit(report.get("fit"), report.get("flows", [])),
+                performance=performance(report),
+                baselineFitExtent=baseline_fit_extent(state, path),
                 issues=issue_list(state, report), changes=changes(state, path, report, marks),
                 marks=marks, freshness={k: fresh(mods, m) for k, m in mods.items()})
+
+
+def performance(report):
+    return runtime_performance.project(report["performance"]) if "performance" in report else None
+
+
+def report_performance(runtime, baseline):
+    """普通报告只投影本版可使用的性能证据。"""
+    if not runtime or runtime["mode"] == "simulated":
+        return None
+    if baseline:
+        return runtime
+    before = runtime["before"]
+    if not before or runtime["mode"] == "unmeasured":
+        return None
+    mode = "首次基线实测" if runtime["mode"] == "measured" else "首次基线估算"
+    ctx = before["context"]
+    lines = [mode,
+             f'端到端均值 {before["mean"]:.2f} ms（{before["n"]} 次，'
+             f'{before["low"]:.2f}–{before["high"]:.2f} ms）· {before["revision"]} · {before["source"]}',
+             f'设备 {ctx["device"]} / 数据 {ctx["data"]} / 工作负载 {ctx["workload"]} / '
+             f'缓存 {ctx["cache"]} / 负载 {ctx["load"]}']
+    return dict(mode=runtime["mode"], scope=runtime["scope"], status=mode, before=before,
+                after=None, issues=[], rows=[], reductionPct=None, lines=lines)
 
 
 if __name__ == "__main__":
@@ -252,4 +312,5 @@ if __name__ == "__main__":
     for name, content in docs.items():
         print(name, content, sep="\n")
     print(json.dumps(dict(skills=stable_json_hash(docs), source=source(state),
-                          modules=list(by_id(state)), issues=issue_records(state)), ensure_ascii=False))
+                           modules=list(by_id(state)), issues=issue_records(state),
+                           previousPerformance=review(state)[0].get("performance")), ensure_ascii=False))

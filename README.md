@@ -50,7 +50,7 @@ directory, not inside the installed skill.
 ## Review workflow
 
 Ask your agent to follow [SKILL.md](SKILL.md) and the [report protocol](reference/READER.md).
-The agent traces real operations and records module evidence, removal conditions, priorities and proposals. The HTML only renders recorded evidence. Missing information stays unverified. The default view covers core flows, priority problems and solutions. Professional mode opens the original module map. The first complete retained review creates the local version site. Reopen the same site after each update.
+The agent traces real operations and records module evidence, removal conditions, priorities and proposals. The HTML only renders recorded evidence. Missing information stays unverified. The default view has five tabs: Overview, Core Architecture, Recommended Architecture, Priority Issues, and Solutions. The version selector can compare a review with its recorded baseline. The header lets you enter Professional mode and return to the same review. The overview reports comparable runtime measurements, step-level contributions and regressions when evidence is available. It identifies missing measurements and incomparable runs explicitly. The first complete retained review creates the local version site. Reopen the same site after each update.
 
 The project keeps its own audit state. Run these checks from the installed folder, replacing the project path:
 
@@ -67,6 +67,12 @@ python scripts/dashboard.py --root <project> --state <project>/.codemap/modules.
 ```
 
 No audit data or application code is uploaded by the reporting scripts. Review the evidence before sharing reports. Repair commands require explicit scope, trusted tests and the original acceptance gates.
+
+## What's new
+
+- Incremental review reuses unchanged source evidence and keeps Git baseline changes distinct from working-tree changes. The review protocol calls for timing and evidence from the project's critical paths.
+- The review filters low-value fallback items and records each established issue's trigger conditions, occurrence estimate and defense decision.
+- The offline report shows first and follow-up reviews, version comparisons and measured project runtime changes. Synthetic performance examples stay outside retained reports.
 
 ## License
 
