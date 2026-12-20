@@ -204,4 +204,4 @@ python -X utf8 <SKILL_DIR>/scripts/repair_gate.py withdraw --root <项目> --exp
 ## 5. 本机混合工程快照与大型路径映射约定
 
 - **混合工程快照排除（`meta.sourceSnapshotExcludes`）**：当工程根目录混有运行库、活跃数据库、私密配置或历史归档时，发布前按 [VERSIONING.md 的 Source snapshot](VERSIONING.md#source-snapshot) 在 `meta.sourceSnapshotExcludes` 逐项声明字面根相对路径与非空排除理由。不得将生产 LoC 的 `state.excludes` 直接充当快照排除（以免漏掉测试与构建变更），正式源码与实际启动脚本仍须纳入审查。
-- **精确路径映射索引**：`version.py` 对无通配符的模块路径建立后缀索引，真正含通配符的模式继续走原匹配器，严格保留 `PurePosixPath.match` 的后缀、归属顺序与特殊模式错误语义。修改映射逻辑时必跑 `tests/test_path_mapping.py` 与版本发布回归，严禁靠删减源码快照或绕过语义门禁换取速度（2026-11-14 混合单机工程 44 模块 91 条路径实测对照一致，映射耗时由 `36.24s` 降至 `0.039s`）。
+- **精确路径映射索引**：`version.py` 对无通配符的模块路径建立后缀索引，真正含通配符的模式继续走原匹配器，严格保留 `PurePosixPath.match` 的后缀、归属顺序与特殊模式错误语义。修改映射逻辑时必跑 `tests/test_path_mapping.py` 与版本发布回归，严禁靠删减源码快照或绕过语义门禁换取速度。
